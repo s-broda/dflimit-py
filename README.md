@@ -43,6 +43,7 @@ arguments, exist in R, MATLAB and Julia.
 | `power_envelope(c, cas="DK", alpha=0.05)` | the asymptotic power envelope of Elliott, Rothenberg and Stock (cases DK, DU, DG) |
 | `ltratio_threads(n)` | the number of worker threads of the engine |
 | `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`; `dist_cdf`, ..., `pt_*`, `lm_*`, `mza_*`, `msb_*` | the general engine: any deterministic terms, a design in place of `cas`, the keyword `engine` (see "The general engine") |
+| `volpath`, `cadf_c0`, `predictive_c0`, `hegy_t3_*`; `variance_profile(y, D, lags=0, residuals="null")` | the extensions of the limit (the keywords `vol` and `rho`; see "The extensions of the limit"); the variance profile of a series, a volatility path with one regime per observation |
 
 The case `cas` is a two-letter code: `D` (fixed start, `g0`, default 0) or `S` (stationary start, c <= -1e-4),
 followed by `K` (no deterministic terms, tau), `U` (intercept, tau_mu) or `T` (intercept and trend, tau_tau);
@@ -178,8 +179,8 @@ prepared designs, paths and refined lines; `empty_caches()` frees them.
 
 ## The extensions of the limit
 
-Three extensions of the limit, ported from DFLimit.jl to the C engine, with the same names and arguments as in Julia, R
-and MATLAB:
+Three extensions of the limit and the variance profile of a series, ported from DFLimit.jl to the C engine, with the same
+names and arguments as in Julia, R and MATLAB:
 
 - **Volatility and persistence regimes**: `volpath(breaks, omega)` and the keyword `vol` of `dist_cdf`, `dist_pdf`,
   `dist_quantile`, `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`: the limit of the t-ratio when the process is
@@ -191,7 +192,22 @@ and MATLAB:
   J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on the first regime); the case strings `"SK"`, `"SU"`, `"ST"` and
   `"DG"` take `vol` with their start and detrending. A fixed start (`gamma0 != 0`, or `g0` with a case string) is
   refused with more than one regime: the engine's paths of a fixed start are laid for a constant variance and
-  persistence, and under regimes they fail or lose accuracy for starts of moderate size.
+  persistence, and under regimes they fail or lose accuracy for starts of moderate size. A path may have any number of
+  regimes: from six on the engine computes the transform by two sweeps over the regimes, the linear system of the lead
+  paper's section on the joint moment generating function (its differential equation) solved backward and forward by
+  the 2 x 2 transfer matrix of each regime, at a cost linear in their number and with the same values to rounding (the
+  C engine's `dfl_det_step.c`; the model `StepModel` of DFLimit.jl), so that a path with one regime per observation is
+  practical.
+- **The variance profile of a series**: `variance_profile(y, D, lags=0, residuals="null")` estimates the variance path
+  of the series `y` for the design `D` with one regime per observation, the estimator of the lead paper's proposition
+  "An estimated variance path": the squared residuals of the differences on the differenced trend functions, with the
+  jumps of the trend functions left in, and then on their own `lags` lags (`residuals="null"`, the default, the unit
+  root imposed; `"level"` the residuals of the regression with the lagged level, which estimate the same profile but
+  make the test reject too often), the observation after a jump taking the next one's value and the first `lags + 1`
+  the mean of the first that exist. At it the functions with `vol` give the p-value of the t-ratio when the innovation
+  variance changes in an unknown way. At the Treasury bill rate of the paper's illustration (681 observations, one
+  regime each, 19 lags; the four statistics of the illustration) the profile takes 0.2 ms, a first p-value 0.15 to
+  0.28 s and each further one 3 to 8 ms (ten threads, warm; November 30, 2026).
 - **A normal component**: the keyword `rho` of the same functions, the limit rho tau_c0 + sqrt(1 - rho^2) Z of the
   covariate-augmented t-ratio of Hansen (1995) at `c0=cadf_c0(c, rho, R)` and of the t-ratio of the slope in a
   predictive regression with a regressor local to unity at `c0=predictive_c0(c, rho, b)` (`method` `"auto"`, `"lines"`,
@@ -210,6 +226,9 @@ dist_quantile(trend(1), 0.05, 0, vol=V, gls=-13.5)   # DF-GLS (cbar = -13.5) und
 ltratio_icdf(0.05, "SU", -5, vol=V)                  # the stationary start of the first regime
 ltratio_cdf(1.645, "DU", 0, predictive_c0(0, -0.95), rho=-0.95)   # the predictive regression
 hegy_t3_quantile(trend(0), 0.05)                     # the 5% critical value with seasonal dummies
+from dflimit import perron, variance_profile
+D = perron("C", 0.5); V = variance_profile(y, D, lags=4)   # the variance profile of a series y
+dist_cdf(D, tau, 0, vol=V)                           # the p-value of the t-ratio tau at it
 ```
 
 ## The devices of Bao and Kan

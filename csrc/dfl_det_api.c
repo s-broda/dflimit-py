@@ -523,12 +523,15 @@ static void cr_str(char *buf, size_t len, int k, const double *cr, int vec)
     if (o < len) snprintf(buf + o, len - o, "]");
 }
 /* the checks of the arguments of the volatility extension (vol_args) and its model (*VM, a reference); *VM NULL for one
- * regime, which the engine itself computes at *c1 with its start and gls.  The variants: least squares detrending with a
- * zero or a stationary start (that of the first regime), and with a zero start GLS detrending (o->gls = cbar) and the
- * statistic that detrends first (D->first).  A fixed start (gamma0 != 0) is refused with more than one regime
- * (VOL_FIXED_MSG): the engine's paths of a fixed start, laid for a constant variance and persistence, are not dependable
- * under regimes; DFLimit.jl computes its transform (vol_qf), which is not ported here */
-int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, det_vmodel **VM, double *c1, char *err, size_t errlen)
+ * regime, which the engine itself computes at *c1 with its start and gls.  The model: the one with a functional per regime
+ * (det_vol_model) below DFL_STEP_MIN regimes and always with dense = 1 (the seasonal statistic keeps it), from there on the
+ * model by two sweeps (det_step_model, dfl_det_step.c), whose cost is linear in the number of regimes; the same statistic and
+ * the same values to rounding.  The variants: least squares detrending with a zero or a stationary start (that of the first
+ * regime), and with a zero start GLS detrending (o->gls = cbar) and the statistic that detrends first (D->first).  A fixed
+ * start (gamma0 != 0) is refused with more than one regime (VOL_FIXED_MSG): the engine's paths of a fixed start, laid for a
+ * constant variance and persistence, are not dependable under regimes; DFLimit.jl computes its transform (vol_qf), which is
+ * not ported here */
+int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, det_vmodel **VM, double *c1, char *err, size_t errlen)
 {
     const dfl_vol *v = o->vol;
     *VM = NULL;
@@ -557,6 +560,7 @@ int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_op
     else rc = 0;
     if (!rc) {
         if (k == 1) *c1 = cr[0];
+        else if (!dense && k >= DFL_STEP_MIN) { if (!(*VM = det_step_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, err, errlen))) rc = 1; }
         else if (!(*VM = det_vol_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, NAN, err, errlen))) rc = 1;
     }
     free(cr);
@@ -612,7 +616,7 @@ static int ext_dist(int kind, const dfl_design *D, int n, const double *x, doubl
     }
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
-    if (det_vol_args(fn, D, c, o, &VM, &c1, err, errlen)) return 1;
+    if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
     if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_dist(kind, D, n, x, c1, &o1, out, err, errlen); }
     int rc = vol_dist(kind, D, VM, n, x, o, out, err, errlen);
     det_vol_release(VM);
@@ -628,7 +632,7 @@ static int ext_quantile(const dfl_design *D, int n, const double *p, double c, d
     }
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
-    if (det_vol_args(fn, D, c, o, &VM, &c1, err, errlen)) return 1;
+    if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
     if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_quantile(D, n, p, c1, x0, tol, &o1, q, err, errlen); }
     int rc = vol_quantile(D, VM, n, p, x0, tol, o, q, err, errlen);
     det_vol_release(VM);

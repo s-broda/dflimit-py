@@ -83,6 +83,33 @@ the classical values, bit for bit those of before.
   quantiles on the cases of `tests/ref/ext_ref.txt`, which is written anew. The engine's own designs keep their
   contour, bit for bit. Tests: the four cases of DFLimit.jl in which the thin step on the 45-degree hyperbola failed,
   against the checked computation into the far upper tail.
+- The C engine of dflimit-matlab 21d6fb9 (branch order-n, November 30, 2026), the regimes by two sweeps of DFLimit.jl
+  (branch order-n, `src/DFDet_step.jl`): from six regimes on the transform under volatility and persistence regimes is
+  computed with the design's own functionals only, whose covariances come from two sweeps over the regimes (the linear
+  system of the lead paper's section on the joint moment generating function, its differential equation, solved
+  backward and forward by the 2 x 2 transfer matrix of each regime), at a cost linear in the number of regimes; the
+  model of before carried the value of the path at every regime date as a functional, at a cost that grew with the cube
+  of their number. The choice is automatic and nothing in the interface changes; below six regimes the values are those
+  of before, bit for bit, and from six on the two routes agree to 1e-13 in the distribution function (the tests of the C
+  engine). The gateway took at most 64 regimes; it now takes a path of any number (`vol` with one regime per
+  observation: a first value at 681 regimes in 0.15 to 0.28 s, each further one in 3 to 8 ms, ten threads). The new
+  engine file `csrc/dfl_det_step.c` is in the file list of `tools/sync-engine.sh` and in the sources of `setup.py`.
+- `variance_profile(y, D, lags=0, residuals="null")` (new; `variance_profile` of DFLimit.jl): the variance profile of
+  the series `y` for the design `D` with one regime per observation, as a `VolPath` for `vol`, the estimator of the lead
+  paper's proposition "An estimated variance path", at which `dist_cdf` and the other functions with `vol` give the
+  p-value of the t-ratio when the innovation variance changes in an unknown way. The unit root is imposed, in two
+  steps: the differences are regressed on the differenced trend functions, with the jumps of the trend functions left
+  in, and those residuals on their own `lags` lags; the squared residual of an observation that follows a jump is that
+  of the next observation, and the first `lags + 1` take the mean of the first that exist. `residuals="level"` takes the
+  residuals of the regression with the lagged level instead, which estimate the same profile but make the test reject
+  too often; it is there so that the comparison can be reproduced. A residual that is zero is refused. Computed by the
+  C engine (`dfl_variance_profile`, the gateway's new entry point `profile`). Tests (`tests/test_profile.py`): the
+  profile against a hand computation at 0 and 2 lags and against the values of DFLimit.jl (`tests/ref/step_ref.txt`, a
+  subset of `c/test/step_ref.txt` of dflimit-matlab), the refusals, the p-values and 5% points of the four statistics
+  of the paper's illustration at the profile of the Treasury bill rate (`tests/ref/tb3ms.txt`; p-values 0.392, 0.217,
+  0.021 and 0.019 for the linear trend, the break in level and slope, the break in the slope with the statistic that
+  detrends first and with GLS detrending), the regime calls at 18 and 55 regimes against the Julia engine, and 661
+  regimes of equal variance against the engine without regimes.
 
 ### Repairs
 

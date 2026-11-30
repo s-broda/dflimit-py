@@ -292,29 +292,31 @@ static PyObject *design_out(const dfl_design *D)
 }
 
 /* the volatility path of the extensions of the limit from the doubles of vb (nreg, breaks (nreg - 1), omega (nreg), c
- * (nreg, or left out)), into thread-local buffers held until the next parse on the thread (the engine call that follows
- * runs on it): *vol NULL without a path (nreg 0, or vb None) */
-#define PY_MAXREG 64
-static _Thread_local double VOLB[PY_MAXREG], VOLO[PY_MAXREG], VOLC[PY_MAXREG];
+ * (nreg, or left out)), of any number of regimes (a variance profile, dfl_variance_profile, has one per observation):
+ * *vol NULL without a path (nreg 0, or vb None).  The arrays of the path point into the bytes object vb, which the
+ * arguments of the call hold until it returns (the engine copies what it caches), or, where its data are not aligned for
+ * double, into the copy that in_doubles makes, which the thread keeps until its next parse (VOLCOPY); the path itself is
+ * thread-local, held until the next parse on the thread (the engine call that follows runs on it).  Called with the GIL
+ * held (PyMem_Free). */
 static _Thread_local dfl_vol VOLP;
+static _Thread_local double *VOLCOPY;
 static int vol_in(PyObject *vb, const dfl_vol **vol)
 {
     *vol = NULL;
+    PyMem_Free(VOLCOPY); VOLCOPY = NULL;
     if (vb == NULL || vb == Py_None) return 0;
     int m = 0; double *vc = NULL;
     const double *v = in_doubles(vb, "the volatility path", &m, &vc);
     if (v == NULL) return -1;
     int rc = 0;
     if (m > 0 && v[0] > 0) {
-        int nreg = (int) v[0], rest = m - 1 - (2 * nreg - 1);
-        if (nreg != v[0] || nreg > PY_MAXREG || !(rest == 0 || rest == nreg)) { PyErr_Format(PyExc_ValueError, "the volatility path: nreg (at most %d), the break dates, the standard deviations and the c of the regimes", PY_MAXREG); rc = -1; }
+        int nreg = v[0] <= INT_MAX / 4 ? (int) v[0] : -1, rest = m - 1 - (2 * nreg - 1);
+        if (nreg != v[0] || !(rest == 0 || rest == nreg)) { PyErr_SetString(PyExc_ValueError, "the volatility path: nreg, the break dates, the standard deviations and the c of the regimes"); rc = -1; }
         else {
             const double *q = v + 1;
-            for (int i = 0; i < nreg - 1; i++) VOLB[i] = q[i];
-            for (int i = 0; i < nreg; i++) VOLO[i] = q[nreg - 1 + i];
-            for (int i = 0; rest && i < nreg; i++) VOLC[i] = q[2 * nreg - 1 + i];
-            VOLP.nreg = nreg; VOLP.breaks = VOLB; VOLP.omega = VOLO; VOLP.c = rest ? VOLC : NULL;
+            VOLP.nreg = nreg; VOLP.breaks = q; VOLP.omega = q + (nreg - 1); VOLP.c = rest ? q + (2 * nreg - 1) : NULL;
             *vol = &VOLP;
+            VOLCOPY = vc; vc = NULL;
         }
     }
     PyMem_Free(vc);
@@ -646,6 +648,27 @@ done:
     PyMem_Free(m); PyMem_Free(e); design_release(&a);
     return res;
 }
+/* profile(y, design, lags, residuals) -> (bytearray breaks, bytearray omega): the variance profile of the series y for the
+ * design, one regime per observation (dfl_variance_profile; residuals 0 DFL_PROFILE_NULL, the unit root imposed, 1
+ * DFL_PROFILE_LEVEL): the n - 1 break dates t/n and the n standard deviations scaled as a volatility path has them */
+static PyObject *py_profile(PyObject *self, PyObject *args)
+{
+    PyObject *yb, *dt, *res = NULL;
+    int lags, resid, n = 0, rc = 0;
+    double *yc = NULL, *br = NULL, *om = NULL;
+    design_arg a;
+    char err[ERRLEN] = "";
+    if (!PyArg_ParseTuple(args, "OOii:profile", &yb, &dt, &lags, &resid)) return NULL;
+    if (design_in(dt, &a)) return NULL;
+    const double *y = in_doubles(yb, "y", &n, &yc);
+    if (y == NULL || (br = scratch(n, sizeof(double))) == NULL || (om = scratch(n, sizeof(double))) == NULL) goto done;
+    ENGINE_CALL(rc = dfl_variance_profile(n, y, &a.D, lags, resid, br, om, err, sizeof err));
+    if (check(rc, err)) goto done;
+    res = Py_BuildValue("(NN)", out_bytes(br, n > 1 ? n - 1 : 0, sizeof(double)), out_bytes(om, n, sizeof(double)));
+done:
+    PyMem_Free(yc); PyMem_Free(br); PyMem_Free(om); design_release(&a);
+    return res;
+}
 /* det_empty() -> None: dfl_det_empty_caches */
 static PyObject *py_det_empty(PyObject *self, PyObject *args)
 {
@@ -892,6 +915,7 @@ static PyMethodDef METHODS[] = {
     {"det", py_det, METH_VARARGS, "det(op, design, x, c, opts, p0, p1, p2, p3) -> (out, warning): the general engine"},
     {"det_moments", py_det_moments, METH_VARARGS, "det_moments(design, c, pmax, opts) -> (m, err, warning): dfl_det_moments"},
     {"det_empty", py_det_empty, METH_VARARGS, "det_empty() -> None: dfl_det_empty_caches"},
+    {"profile", py_profile, METH_VARARGS, "profile(y, design, lags, residuals) -> (breaks, omega): dfl_variance_profile"},
     {"route", py_route, METH_VARARGS, "route(op, spec, x, c, c0, engine, method, verified, tol[, rho, vol]) -> (out, warning, warning): dfl_engine_* (with rho or vol: dfl_engine_dist_ext, dfl_engine_icdf_ext)"},
     {"route_lin", py_route_lin, METH_VARARGS, "route_lin(b, a, model, c, cbar, engine) -> (out, warning, warning): dfl_engine_lincdf"},
     {"route_env", py_route_env, METH_VARARGS, "route_env(c, model, alpha, engine) -> (out, warning, warning): dfl_engine_envelope"},

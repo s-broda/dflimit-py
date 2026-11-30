@@ -238,6 +238,15 @@ typedef struct det_vmodel {
     double cmin;
     unsigned long long key;
     int refs;
+    /* step = 1: the model by two sweeps (StepModel of src/DFDet_step.jl, det_step_model): P the prepared design of the design
+     * as given (not refined), mr its engine's model with the start; np steps (the regimes cut at the breaks of P) of lengths
+     * L with omega^2 (om2) and c on each, pc[j] the piece of P of step j, r0[j] its left end, jidx[j] the number (from 1) of
+     * the jump date of the trend functions at its left end or 0; ell the design's own functionals (Ne = P->N; N = Ne, or
+     * Ne + 1 with a normal start, J(0) the last functional, A, B, Lx, Dv those of the engine's stationary start); C1 the
+     * integral of c; bpos NULL */
+    int step;
+    int *pc, *jidx; double *r0;
+    double C1;
 } det_vmodel;
 /* the work space of the volatility transform at one t (VolWork): with a normal start h the mean of ell under the tilted
  * process started at one (vol_start!) and Sx the covariance of (ell, J(0)), N x N; otherwise Sx is S itself */
@@ -265,9 +274,51 @@ int det_vol_tstar(const det_vmodel *VM, double *ts, int *mult, char *err, size_t
  * squares; zero start); a reference (det_vol_release) */
 det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, double v0, char *err, size_t errlen);
 void det_vol_release(det_vmodel *VM);
+/* the Gauss-Legendre nodes per panel of the Nystrom estimate of t_* (NYSTROM_M of DFDet.jl: the least squares designs of
+ * the engine, eigtop, and both estimates of the volatility model; 16, which the tests lower at 55 regimes) */
+extern int DET_NYSTROM_M;
+
+/* ---- the regimes by two sweeps (src/DFDet_step.jl): the model (dfl_det_path.c, beside vol_model and in its cache) and
+ * its transform (dfl_det_step.c) ----
+ * The model with the design's own functionals only, ell = (J(1), J at the jumps of d, z = int g J, and J(0) with a normal
+ * start), whose covariances come from the linear system of the paper (the differential equation of its section on the
+ * joint moment generating function), u' = [c omega^2; -2t -c] u in u = (psi, chi) exp(int c), solved backward from r = 1
+ * (Psi, from (1, b_1)) and forward from r = 0 (F, from (v0, 1)) by the 2 x 2 transfer matrix of each step: the covariance
+ * kernel is the Green's function F(r) Psi(u)/W (r <= u, W the constant Wronskian), and D(s,t) = e^{int c} W
+ * det{I - 2 (s A + t B - b_1/2 E_11) Sigma}.  The cost of one evaluation is linear in the number of regimes.  The cached
+ * model (step_model) of the design D (with D->first the statistic that detrends first) with the regimes of v at the c of the
+ * regimes cr: start DFL_START_ZERO, or DFL_START_STAT (the stationary start of the first regime, om_1^2/(-2 c_1)); gls = cbar
+ * GLS detrending (NaN: least squares; zero start); a reference (det_vol_release), with step = 1 */
+det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen);
+/* the work space of the two sweeps at one t (StepWork): the sub-steps (the steps cut where |theta| h > STEP_HMAX), the
+ * backward solution, its scale and the tails T_j at their left ends, the running integrals, the point functionals met by the
+ * forward sweep, Sigma (N x N) and the matrices of the transform; one per thread */
+typedef struct {
+    const det_vmodel *VM;
+    int nq; const double *z, *w;
+    int cap;                                    /* the sub-steps the arrays below hold */
+    double *cs, *ws, *hs, *rs, *Lb; cdouble *ths, *pb, *xb, *Tb; int *pcs, *js;
+    cdouble *T, *H, *I1; double *g;             /* p each */
+    double *pa; cdouble *pf; int *pidx, npt;    /* the point functionals (at most nj + 1) */
+    cdouble *S, *M, *X, *Hm, *v1;               /* N x N, N x N, N x r, r x r, N */
+    int *piv;
+} det_swork;
+int det_swork_init(det_swork *W, const det_vmodel *VM);
+void det_swork_free(det_swork *W);
+/* the two sweeps at the complex t (step_parts!): Sigma into W->S, the logarithm of the Wronskian lw (psi_E normalized to one
+ * at r = 1) and the terminal value b_1 (zero with lit = 1, the statement of the paper; D does not depend on it); 1 if out of
+ * memory */
+int det_step_sweeps(det_swork *W, cdouble t, int lit, cdouble *lw, cdouble *b1);
+/* the transform at t (mgfparts of a StepModel): log D_V(t) = int c + log W + log det{I - 2 (t B - b_1/2 E_11) Sigma} and the
+ * r reciprocal roots mu (mu NULL: log D_V only); 1 if the eigenvalue routine fails or memory runs out */
+int det_step_parts(det_swork *W, cdouble t, cdouble *ld, cdouble *mu);
+/* D(s, t) of the model by two sweeps (step_dval; lit = 1: with b_1 = 0) */
+cdouble det_step_dval(const det_vmodel *VM, cdouble s, cdouble t, int lit);
+/* t_* of the model by two sweeps (tstar of a StepModel): the scan of D_V(t) from zero */
+int det_step_tstar(const det_vmodel *VM, double *ts, int *mult, char *err, size_t errlen);
 
 /* a transform model of the outer contour (TransformModel of DFDet.jl): the engine's model Mo (vm NULL) or the volatility
- * model vm; r, rp, rm, start, g0 the fields the contour reads */
+ * model vm (with vm->step the model by two sweeps); r, rp, rm, start, g0 the fields the contour reads */
 typedef struct { const det_model *Mo; const det_vmodel *vm; int r, rp, rm, start; double g0; } det_tm;
 
 /* ---- the outer paths (dfl_det_path.c) ---- */
@@ -352,8 +403,9 @@ double det_vsum(const det_path *CP, double y, int cdf);
 
 /* ---- the extensions of the limit (dfl_det_api.c, dfl_det_ext.c, dfl_det_inner.c) ---- */
 /* the checks of the arguments with a volatility path (o->vol) and its model (*VM, a reference; NULL for one regime, which
- * the engine itself computes at *c1) */
-int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, det_vmodel **VM, double *c1, char *err, size_t errlen);
+ * the engine itself computes at *c1): the model with a functional per regime (det_vol_model) below DFL_STEP_MIN regimes
+ * and always with dense = 1 (the seasonal statistic), the model by two sweeps (det_step_model) from there on */
+int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, det_vmodel **VM, double *c1, char *err, size_t errlen);
 /* the t-ratio with a normal component (cov_eval, cov_quantile): o->rho != 1, o->vol NULL */
 int det_cov_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 int det_cov_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);

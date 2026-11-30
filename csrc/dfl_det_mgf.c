@@ -616,6 +616,8 @@ static void fgrid_body(int j, void *v)
     o->f[j] = fval(&W, o->c, o->t[j], &o->st);
     det_work_free(&W);
 }
+/* the nodes per panel of the Nystrom estimates of t_* (NYSTROM_M of DFDet.jl; dfl_det_int.h) */
+int DET_NYSTROM_M = 16;
 int det_tstar(const det_model *Mo, double c, double *tsout, int *mult, char *err, size_t errlen)
 {
     if (Mo->start == 2 && c >= 0) { snprintf(err, errlen, "the stationary start needs c < 0"); return 1; }
@@ -624,7 +626,7 @@ int det_tstar(const det_model *Mo, double c, double *tsout, int *mult, char *err
     /* (eigtop projects J orthogonally off the span of the design; the V of GLS detrending and of the LM statistic (kind 3)
      * is no such norm, and eigtop_q takes its quadratic form: with eigtop the LM statistic's t_* came out up to 2.3 times
      * too large, above the unit root beyond twice the edge, where the path then failed) */
-    int rc = isnan(P->cbar) && P->kind != 3 ? det_eigtop(P, c, 16, Mo->start == 2, &l1, &l2) : det_eigtop_q(P, c, 48, &l1, &l2);
+    int rc = isnan(P->cbar) && P->kind != 3 ? det_eigtop(P, c, DET_NYSTROM_M, Mo->start == 2, &l1, &l2) : det_eigtop_q(P, c, 48, &l1, &l2);
     if (rc) { snprintf(err, errlen, "t_*: the Nystrom estimate failed"); return 1; }
     double te = 1 / (2 * l1), grid[81], vals[81];
     for (int i = 0; i < 81; i++) grid[i] = 0.98 * te + (1.02 * te - 0.98 * te) * i / 80;
@@ -893,6 +895,7 @@ int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu)
 }
 cdouble det_vol_dval(const det_vmodel *VM, cdouble s, cdouble t)
 {
+    if (VM->step) return det_step_dval(VM, s, t, 0);       /* (the model by two sweeps, dfl_det_step.c) */
     det_vwork W; char buf[DET_WORK_STACK];
     if (det_vwork_init(&W, VM, buf, sizeof buf)) return CPX(NAN, NAN);
     int odd;
@@ -949,11 +952,12 @@ static void vgrid_body(int j, void *v)
  * double zero) */
 int det_vol_tstar(const det_vmodel *VM, double *tsout, int *mult, char *err, size_t errlen)
 {
+    if (VM->step) return det_step_tstar(VM, tsout, mult, err, errlen);
     double *Cb = malloc((VM->np + 1) * sizeof(double));
     Cb[0] = 0; for (int j = 0; j < VM->np; j++) Cb[j + 1] = Cb[j] + VM->c[j] * VM->L[j];
     vk_ctx kc = {VM, Cb, VM->start == 2 ? VM->v0 : 0.0};
     double l1, l2;
-    int rc = isnan(VM->P->cbar) ? det_eigtop_k(VM->P, 16, vol_kern, &kc, &l1, &l2) : det_eigtop_qk(VM->P, 16, vol_kern, &kc, &l1, &l2);
+    int rc = isnan(VM->P->cbar) ? det_eigtop_k(VM->P, DET_NYSTROM_M, vol_kern, &kc, &l1, &l2) : det_eigtop_qk(VM->P, DET_NYSTROM_M, vol_kern, &kc, &l1, &l2);
     free(Cb);
     if (rc) { snprintf(err, errlen, "t_*: the Nystrom estimate failed"); return 1; }
     double te = 1 / (2 * l1), grid[81], vals[81];

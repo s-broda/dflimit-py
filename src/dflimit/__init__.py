@@ -39,7 +39,9 @@ The extensions of the limit, computed by the general engine:
   `ltratio_pdf`, `ltratio_icdf`: volatility and persistence regimes (``c`` a sequence of one value per regime);
 - the keyword ``rho`` of the same functions: a normal component, the covariate-augmented t-ratio (`cadf_c0`) and the
   predictive regression (`predictive_c0`);
-- `hegy_t3_cdf`, `hegy_t3_pdf`, `hegy_t3_quantile`: the first seasonal t-ratio of Hylleberg, Engle, Granger and Yoo.
+- `hegy_t3_cdf`, `hegy_t3_pdf`, `hegy_t3_quantile`: the first seasonal t-ratio of Hylleberg, Engle, Granger and Yoo;
+- `variance_profile`: the variance profile of a series, a volatility path with one regime per observation, at which the
+  functions with ``vol`` give the p-value of the t-ratio when the innovation variance changes in an unknown way.
 
 Not in the package, because the C engine does not have it: the boundary type ``"fun"`` (any function g) of
 ``ltratio_region``.  (A new entry point of the engine: a function in _engine.c, see the comment at its top, and a
@@ -48,7 +50,7 @@ function in a module like _lincdf.py, exported here.)
 from ._adfmax import adfmax_cdf, adfmax_icdf, adfmax_pdf
 from ._coef import coef_cdf, coef_icdf, coef_mom
 from ._design import Design, design_from_matrix, detrend_first, fdesign, ltrend, perron, trend
-from ._ext import VolPath, cadf_c0, predictive_c0, volpath
+from ._ext import VolPath, cadf_c0, predictive_c0, variance_profile, volpath
 from ._general import (adfmax_quantile, coef_cdf_gp, coef_pdf, coef_quantile, dist_cdf, dist_moments, dist_pdf,
                        dist_quantile, empty_caches, hegy_t3_cdf, hegy_t3_pdf, hegy_t3_quantile, lin_cdf, lin_pdf,
                        lin_quantile, lm_cdf, lm_power, lm_quantile,
@@ -77,6 +79,7 @@ __all__ = [
     "pt_cdf", "pt_pdf", "pt_quantile", "pt_power", "pt_envelope", "lm_cdf", "lm_quantile", "lm_power",
     "mza_cdf", "mza_quantile", "msb_cdf", "msb_quantile", "empty_caches",
     "volpath", "VolPath", "cadf_c0", "predictive_c0", "hegy_t3_cdf", "hegy_t3_pdf", "hegy_t3_quantile",
+    "variance_profile",
 ]
 
 _n = _default_threads()

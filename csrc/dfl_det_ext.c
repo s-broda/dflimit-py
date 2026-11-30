@@ -350,7 +350,7 @@ static det_path *t3_path(const char *fn, const dfl_design *D, double c, const df
     if (o->vol) {
         dfl_det_opts ov; dfl_det_defaults(&ov); ov.vol = o->vol;
         det_vmodel *VM; double c1 = c;
-        if (det_vol_args(fn, D, c, &ov, &VM, &c1, err, errlen)) return NULL;
+        if (det_vol_args(fn, D, c, &ov, 1, &VM, &c1, err, errlen)) return NULL;      /* (the seasonal statistics keep the model of DFDet_vol.jl) */
         if (VM) { det_path *CP = det_vol_path(VM, NAN, 1.0, err, errlen); det_vol_release(VM); return CP; }
         c = c1;
     }

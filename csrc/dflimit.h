@@ -655,6 +655,34 @@ int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, do
  * negative rho by the reflection, rho = 0 the normal law).  The two are not implemented together. */
 /* the checks of a volatility path (volpath): 0, or 1 with the message in err */
 int dfl_vol_check(const dfl_vol *v, char *err, size_t errlen);
+/* The transform under regimes (src/DFDet_vol.jl, src/DFDet_step.jl): below DFL_STEP_MIN regimes the model that carries the
+ * value of the path at every regime date as a functional (its cost the cube of the number of regimes), from DFL_STEP_MIN on
+ * the model by two sweeps over the regimes, with the design's own functionals only, whose cost is linear in the number of
+ * regimes (dfl_det_step.c; the linear system of the paper's section on the joint moment generating function, the
+ * differential equation there, solved backward and forward by a 2 x 2 transfer matrix per regime); the same statistic and the
+ * same values to rounding (1e-11 or better in the distribution function), so that a path with one regime per observation is
+ * practical (a first value at 681 regimes in about a second, further values in milliseconds).  The seasonal statistics
+ * (dfl_hegy_t3) keep the first model.  DFL_STEP_MIN = 6 (STEP_MIN of DFLimit.jl, where the second model was the faster from
+ * six regimes on in each of six cases); INT_MAX turns the second model off, 2 takes it for every path. */
+extern int DFL_STEP_MIN;
+/* The variance profile of a series (variance_profile of DFLimit.jl): the standard deviations of a path with one regime per
+ * observation, estimated from y[0..n-1] for the design D, the path at which dfl_det_dist, dfl_det_quantile and the router
+ * compute the limit of the t-ratio when the innovation variance changes over the sample in an unknown way (the estimator of
+ * the proposition "An estimated variance path" of the lead paper).  lags: the number of lagged differences of the
+ * regression of the statistic.  residuals DFL_PROFILE_NULL (the default; the unit root imposed): the differences of y
+ * regressed on the differenced trend functions (columns that vanish dropped, the jumps of d left in, so that a break in the
+ * level is an impulse that fits its observation), those residuals on their own first lags lags, the squared residual of an
+ * observation that follows a jump of d replaced by that of the next observation, and those of the first lags + 1
+ * observations by the mean of the first lags + 1 that the second regression gives; DFL_PROFILE_LEVEL: the residuals of the
+ * one-step regression of the differences on the trend functions, an impulse for each observation that follows a jump, the
+ * lagged level and lags lagged differences instead, with the same replacements (it estimates the same profile, but the
+ * test then rejects too often in samples of the usual size; it is there for the comparison).  Out: breaks[0..n-2] = t/n and
+ * omega[0..n-1] the standard deviations scaled as a volatility path has them (the integral of omega^2 one), for a dfl_vol
+ * {n, breaks, omega, NULL}.  Refused: lags < 0, a series that is not finite, n < 2 lags + K + 6 and a residual that is zero
+ * to rounding (below 1e-12 of the size of the differences). */
+#define DFL_PROFILE_NULL 0
+#define DFL_PROFILE_LEVEL 1
+int dfl_variance_profile(int n, const double *y, const dfl_design *D, int lags, int residuals, double *breaks, double *omega, char *err, size_t errlen);
 /* the local null value of the covariate-augmented t-ratio, c (1 - 1/(rho R)) (0 at c = 0; R NaN: |rho|), and of the
  * predictive regression, c - b/rho (rho in [-1, 1] and not 0) */
 int dfl_cadf_c0(double c, double rho, double R, double *c0, char *err, size_t errlen);

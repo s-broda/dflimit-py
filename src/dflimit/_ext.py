@@ -1,14 +1,17 @@
 """The extensions of the limit (the names of DFLimit.jl): volatility and persistence regimes (`volpath`, the keyword
 ``vol`` of the t-ratio functions), a normal component (the keyword ``rho``: the covariate-augmented t-ratio and the
 predictive regression; `cadf_c0`, `predictive_c0`) and the first seasonal t-ratio of Hylleberg, Engle, Granger and Yoo
-(`hegy_t3_cdf`, `hegy_t3_pdf`, `hegy_t3_quantile`), computed by the general engine (csrc/dfl_det_ext.c).
+(`hegy_t3_cdf`, `hegy_t3_pdf`, `hegy_t3_quantile`), computed by the general engine (csrc/dfl_det_ext.c), and the
+variance profile of a series (`variance_profile`, a volatility path with one regime per observation; csrc/dfl_det_step.c,
+which also holds the transform under regimes by two sweeps that the engine takes from six regimes on).
 """
 import math
 import numbers
 
 import numpy as np
 
-from ._utils import dfl_num
+from . import _engine
+from ._utils import dfl_num, engine_call, f64
 
 VOL_DOC = """\
 vol : VolPath, optional
@@ -21,7 +24,10 @@ vol : VolPath, optional
     omega_1^2/(-2 c_1)), which needs c < 0 on the first regime). A fixed start (``gamma0 != 0``) is refused with more
     than one regime: the engine's paths of a fixed start are laid for a constant variance and persistence, and under
     regimes they fail or lose accuracy for starts of moderate size. One regime with a scalar ``c`` is the engine
-    itself."""
+    itself. A path may have any number of regimes: from six on the engine computes the transform by two sweeps over the
+    regimes, at a cost linear in their number (below six by the model with a functional per regime, whose cost grows
+    with the cube of their number), the same values to rounding, so that a path with one regime per observation, as
+    `variance_profile` estimates it from a series, is practical."""
 
 RHO_DOC = """\
 rho : float, default 1
@@ -106,6 +112,97 @@ def volpath(breaks=(), omega=None):
     if not np.all(np.isfinite(om) & (om > 0)):
         raise ValueError("volpath: the standard deviations omega must be finite and positive")
     return VolPath(br, om)
+
+
+def variance_profile(y, D, *, lags=0, residuals="null"):
+    """The variance profile of a series, estimated with one regime per observation.
+
+    The variance profile of the series y = (y_1, ..., y_n) estimated with one regime per observation, for the design D:
+    the path ``vol`` at which `dist_cdf`, `dist_pdf`, `dist_quantile`, `ltratio_cdf`, ... compute the limit of the
+    t-ratio when the innovation variance changes over the sample in an unknown way (the estimator of the proposition "An
+    estimated variance path" of the paper "Exact Limiting Distributions of Unit Root t-Ratios"; with the null hypothesis
+    imposed it is the estimator of Cavaliere and Taylor, 2007, Remark 4.1, for trend functions that may break).
+    ``lags`` is the number of lagged differences of the regression of the statistic. Computed by the C engine
+    (``dfl_variance_profile``).
+
+    ``residuals="null"`` (the default), the unit root imposed, in two steps:
+
+    1. the differences Delta y_t, t = 2..n, are regressed on the differenced trend functions Delta d_t = d(t/n) -
+       d((t-1)/n), columns that vanish dropped and the jumps of d left in (a break in the level is an impulse, which
+       fits its observation); residuals u_t;
+    2. u_t is regressed on its own ``lags`` lags, without other regressors, t = lags + 2..n; residuals e_t;
+    3. the squared residual of an observation that follows a jump of d is replaced by that of the next observation, and
+       those of the first lags + 1 observations, for which step 2 has none, by the mean of the first lags + 1 it has;
+    4. the path has the standard deviation |e_t| on the t-th of n intervals of equal length (`volpath` scales it).
+
+    ``residuals="level"``: the residuals of the one-step regression instead, Delta y_t on the trend functions d(t/n), an
+    impulse for each observation that follows a jump of d, the lagged level y_{t-1} and ``lags`` lagged differences, t
+    = lags + 2..n, with step 3 as above. It estimates the same profile, but the test then rejects too often in samples
+    of the usual size (in the paper's simulation 7.2% at the nominal 5% where "null" gives 5.5%); it is there so that
+    the comparison can be reproduced.
+
+    The limit at the estimated profile is computed like that at a known one: from six regimes on the engine computes
+    the transform under regimes by two sweeps over the regimes, at a cost linear in their number, so that with several
+    hundred observations a first value takes under a second and each further one a few milliseconds. A residual that
+    is zero (to rounding) is refused.
+
+    Parameters
+    ----------
+    y : array_like
+        The series, finite numbers (a one-dimensional array; at least 2 lags + K + 6 of them, K the number of trend
+        functions of D).
+    D : Design
+        The design of the statistic (with `detrend_first` the trend functions of its design).
+    lags : int, default 0
+        The number of lagged differences of the regression of the statistic, a non-negative integer.
+    residuals : {"null", "level"}, default "null"
+        "null": the unit root imposed; "level": the regression with the lagged level.
+
+    Returns
+    -------
+    VolPath
+        The volatility path with n regimes, the break dates t/n, t = 1..n - 1, and the scaled standard deviations
+        ``om``: the keyword ``vol`` of `dist_cdf`, `dist_pdf`, `dist_quantile`, `ltratio_cdf`, `ltratio_pdf` and
+        `ltratio_icdf`.
+
+    References
+    ----------
+    Cavaliere, G. and Taylor, A. M. R. (2007), "Testing for Unit Roots in Time Series Models with Non-Stationary
+    Volatility", Journal of Econometrics 140, 919-947.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from dflimit import dist_cdf, perron, variance_profile
+    >>> k = np.arange(1, 201)
+    >>> y = np.cumsum((np.sin(3.1 * k) + 0.4 * np.cos(0.7 * k * k)) * np.where(k > 120, 3.0, 1.0))   # the standard deviation triples at 60%
+    >>> D = perron("C", 0.5)
+    >>> V = variance_profile(y, D, lags=4)
+    >>> V.nregimes
+    200
+    >>> dist_cdf(D, -4.5, 0, vol=V)            # the p-value of the t-ratio -4.5 at the profile
+    0.034192...
+    """
+    from ._design import Design
+    if not isinstance(residuals, str) or residuals not in ("null", "level"):
+        raise ValueError('variance_profile: residuals must be "null" (the unit root imposed) or "level" (the regression '
+                         'with the lagged level)')
+    if not isinstance(D, Design):
+        raise TypeError("D must be a Design (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first)")
+    if isinstance(lags, np.ndarray) and lags.ndim == 0:
+        lags = lags[()]
+    if isinstance(lags, (bool, np.bool_)) or not isinstance(lags, numbers.Real) or not (
+            math.isfinite(lags) and lags == math.floor(lags) and abs(lags) < 2 ** 31):
+        raise TypeError("variance_profile: lags must be an integer")
+    try:
+        a = np.asarray(y)
+    except (TypeError, ValueError):
+        raise TypeError("variance_profile: the series y must be a numeric vector") from None
+    if a.dtype.kind not in "iuf" or a.ndim == 0 or sum(s > 1 for s in a.shape) > 1:
+        raise TypeError("variance_profile: the series y must be a numeric vector")
+    yv = np.ascontiguousarray(a, dtype=np.float64).ravel()
+    br, om = engine_call(_engine.profile, yv.tobytes(), D._tuple(), int(lags), 0 if residuals == "null" else 1)
+    return volpath(f64(br).copy(), f64(om).copy())
 
 
 def _rho(rho, fn):
