@@ -556,7 +556,9 @@ enum {
     DET_LPOW, DET_ENV, DET_PT_CDF, DET_PT_PDF, DET_PT_ENV, DET_LM_CDF, DET_MZA_CDF, DET_MSB_CDF,
     DET_Q = 30, DET_COEF_Q, DET_LIN_Q, DET_ADF_Q, DET_PT_Q, DET_LM_Q, DET_MZA_Q, DET_MSB_Q,
     DET_PT_POW = 50, DET_LM_POW,
-    DET_T3_CDF = 60, DET_T3_PDF, DET_T3_Q
+    DET_T3_CDF = 60, DET_T3_PDF, DET_T3_Q,
+    /* the t-ratio's old functions (dfl_det_dist_old, dfl_det_quantile_old): the tests of the old engines, a normal component */
+    DET_CDF_OLD = 70, DET_PDF_OLD, DET_Q_OLD
 };
 /* one operation of the general engine on the points x: the engine call (0 or 1, the message in err); the scalar
  * functions of the engine (the quantiles of the linear form, ADFmax, the point-optimal statistic, the LM statistic,
@@ -568,6 +570,7 @@ static int det_run(int op, const dfl_design *D, int n, const double *x, double c
     int rc = 0;
     switch (op) {
     case DET_CDF: case DET_PDF: return dfl_det_dist(op == DET_CDF ? 2 : 1, D, n, x, c, o, out, err, errlen);
+    case DET_CDF_OLD: case DET_PDF_OLD: return dfl_det_dist_old(op == DET_CDF_OLD ? 2 : 1, D, n, x, c, o, out, err, errlen);
     case DET_COEF_CDF: case DET_COEF_PDF: return dfl_det_coef(op == DET_COEF_CDF ? 2 : 1, D, n, x, c, o, out, err, errlen);
     case DET_COEF_GP: return dfl_det_coef_cdf_gp(D, n, x, c, o, ipar(p0), p1, out, err, errlen);
     case DET_LIN_CDF: case DET_LIN_PDF: return dfl_det_lin(op == DET_LIN_CDF ? 2 : 1, D, n, x, p0, c, o, out, err, errlen);
@@ -580,6 +583,7 @@ static int det_run(int op, const dfl_design *D, int n, const double *x, double c
     case DET_MZA_CDF: return dfl_det_mza_cdf(D, n, x, c, p0, o, out, err, errlen);
     case DET_MSB_CDF: return dfl_det_msb_cdf(D, n, x, c, p0, out, err, errlen);
     case DET_Q: return dfl_det_quantile(D, n, x, c, p0, p1, o, out, err, errlen);
+    case DET_Q_OLD: return dfl_det_quantile_old(D, n, x, c, p0, p1, o, out, err, errlen);
     case DET_COEF_Q: return dfl_det_coef_quantile(D, n, x, c, p0, p1, o, out, err, errlen);
     case DET_PT_POW: return dfl_det_pt_power(D, p0, c, p1, ipar(p2), p3, &out[0], &out[1], err, errlen);
     case DET_LM_POW: return dfl_det_lm_power(D, n, x, p0, &out[0], out + 1, err, errlen);
@@ -677,7 +681,7 @@ static PyObject *py_det_empty(PyObject *self, PyObject *args)
 }
 
 /* ---- the router over the two engines (dfl_engine_*) ---- */
-enum { R_CDF = 1, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PDF };
+enum { R_CDF = 1, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PDF, R_CDF_OLD, R_PDF_OLD, R_ICDF_OLD };
 /* route(op, spec, x, c, c0, engine, method, verified, tol) -> (bytearray out, general warning, classical warning): the
  * t-ratio (R_CDF, R_PDF: dfl_engine_dist), its quantiles (R_ICDF), its moments (R_MOM: x has one value, the number of
  * moments), the coefficient statistic (R_COEF, R_COEF_ICDF) and ADFmax (R_ADF_CDF, R_ADF_PDF) */
@@ -712,6 +716,15 @@ static PyObject *py_route(PyObject *self, PyObject *args)
     case R_ICDF:
         if (ext) WARN_CALL(rc = dfl_engine_icdf_ext(n, x, &s.S, c, c0, engine, method, tol, vol, rho, out, err, sizeof err), &w);
         else WARN_CALL(rc = dfl_engine_icdf(n, x, &s.S, c, c0, engine, method, tol, out, err, sizeof err), &w);
+        break;
+    /* (the old functions: the router's choice of engine and method as before, for the tests of the old engines) */
+    case R_CDF_OLD: case R_PDF_OLD:
+        if (ext) WARN_CALL(rc = dfl_engine_dist_ext_old(op == R_CDF_OLD ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, vol, rho, out, err, sizeof err), &w);
+        else WARN_CALL(rc = dfl_engine_dist_old(op == R_CDF_OLD ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, out, err, sizeof err), &w);
+        break;
+    case R_ICDF_OLD:
+        if (ext) WARN_CALL(rc = dfl_engine_icdf_ext_old(n, x, &s.S, c, c0, engine, method, tol, vol, rho, out, err, sizeof err), &w);
+        else WARN_CALL(rc = dfl_engine_icdf_old(n, x, &s.S, c, c0, engine, method, tol, out, err, sizeof err), &w);
         break;
     case R_MOM: WARN_CALL(rc = dfl_engine_mom(nout, &s.S, c, c0, engine, out, err, sizeof err), &w); break;
     case R_COEF: WARN_CALL(rc = dfl_engine_coef(n, x, &s.S, c, c0, engine, out, err, sizeof err), &w); break;

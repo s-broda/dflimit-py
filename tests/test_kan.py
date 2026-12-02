@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 import pytest
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old  # (the old functions)
 
 from dflimit import (coef_cdf, coef_cdf_gp, coef_icdf, coef_mom, coef_pdf, ltratio_cdf, ltratio_lincdf, ltratio_mom, perron,
                      power_envelope, pt_cdf, pt_envelope, pt_power, pt_quantile, trend)
@@ -114,7 +115,7 @@ def test_julia_values(w):
 def test_method_engine_reproduces_the_engines():
     y = np.array([-12.0, -5.0, 0.5])
     Fe = coef_cdf(y, "DU", -5, method="engine")
-    np.testing.assert_array_equal(Fe, [ltratio_cdf(0.0, "DU", -5, c0=x) for x in y])
+    np.testing.assert_array_equal(Fe, [ltratio_cdf_old(0.0, "DU", -5, c0=x) for x in y])
     assert np.max(np.abs(coef_cdf(y, "DU", -5) - Fe)) < 1e-9
     np.testing.assert_array_equal(coef_cdf(y, "DU", -5, engine="classical"), coef_cdf(y, "DU", -5, method="engine",
                                                                                          engine="classical"))

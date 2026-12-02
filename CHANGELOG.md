@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### One method for the t-ratio's distribution
+
+`ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf` (case strings and designs), `dist_cdf`, `dist_pdf`, `dist_quantile` and,
+through them, `local_power` compute by the form along parabolas of the lead paper's inversion formula (the C engine's
+`dfl_par.c`, a port of `src/DFPar.jl` of DFLimit.jl; dflimit-matlab 80e6c99): the characteristic
+function integrated along parabolas is tabulated once for a law, and every value is one integral of a fixed kernel. It
+covers every design, c0 on both sides, the three starts, GLS detrending, the statistic that detrends first and variance
+paths with one c or one for each regime.
+
+- Speed: the distribution function at 1,000 arguments takes 12 to 17 ms from scratch on one thread and 4 to 9 ms on
+  four (cases DK, DU, DT, a break in level and slope), a single value 2 to 8 ms, 1,000 scalar calls on a cached law 10.5
+  ms; on the side on which the parabola turns back (c0 > 0 with x < 0, c0 < 0 with x > 0) the first value takes about
+  115 ms on one thread, more than the previous engines needed for a single value. The values agree with those of
+  DFLimit.jl to 1e-10 (quantiles to 1e-9 relative).
+- Breaking: the keywords `method` and `engine` are removed from these functions (a `ValueError` names them; with
+  `rho != 1` they are still taken, by the previous engines), and `rule` is taken with `verified=True` only. A fixed
+  start (`g0`, `gamma0` not zero) with c > 3 is a `ValueError` (the table is not resolved there for a start of order
+  one, and the previous engines are not reliable). c > 12 is a
+  `ValueError` (the previous engines went to 16 or 20 and were unreliable there). The quantile searches start at
+  `x0=-1.5` and stop at `tol=1e-11`.
+- `verified=True` is a second evaluation by the previous checked engines, with a warning where the two differ by more
+  than 1e-9 and an error where those engines refuse the case.
+- What still comes from the previous engines: a normal component (`rho != 1`), the other functions (`ltratio_mom`,
+  `coef_*`, `adfmax_*`, `ltratio_region`, `ltratio_lincdf`, `power_envelope`, `pt_*`, `lm_*`, `mza_*`, `msb_*`), and
+  the few laws whose table is not resolved (some fixed starts with a large |c g0|; no
+  deterministic terms above the unit root with c0 near c), with a warning that names the case. The previous functions
+  remain, private, as `_ltratio_cdf_old`, `_ltratio_pdf_old`, `_ltratio_icdf_old`, `_dist_cdf_old`, `_dist_pdf_old`
+  and `_dist_quantile_old`.
+- Eight laws are kept between calls (`empty_caches()` frees them), and a vector of arguments goes over the threads.
+  New tests: `tests/test_parabola.py` with the reference values of DFLimit.jl.
+
 ## 0.5.0 (2026-11-27)
 
 ### The general engine and the automatic choice

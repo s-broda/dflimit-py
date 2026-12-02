@@ -1,0 +1,267 @@
+/* dfl_par_api.c: the t-ratio's distribution function, density and quantiles of the general engine's interface by the
+ * formula along parabolas (dfl_par.c; par_dist, par_quantile, par_verify, par_law and the cache of laws at the end of
+ * src/DFPar.jl of DFLimit.jl): dfl_det_dist and dfl_det_quantile, and the core that the router's dfl_engine_dist,
+ * dfl_engine_icdf and their _ext forms call (dfl_det_route.c).  One method for every design, c and c0: no choice of method
+ * or engine; c <= DFL_PAR_CMAX = 12; verified = 1 a second evaluation by the old checked engines; the guard (a table left
+ * unresolved) hands values to the old engines by a fixed rule with a warning.  The old functions are dfl_det_dist_old,
+ * dfl_det_quantile_old (dfl_det_api.c) and the router's _old functions. */
+#include "dfl_par_int.h"
+
+int par_classical_model(const dfl_design *D, int start, double gls);
+void par_law_ident(const par_law *Q, const dfl_design **D, double *c, int *start, double *gamma0, double *gls, const dfl_vol **vol, int *model);
+void par_law_count(par_law *Q);
+double par_law_c0(const par_law *Q);
+
+static const char *case_name(int model, int stat)
+{
+    static const char *nm[2][5] = {{"", "DK", "DU", "DT", "DG"}, {"", "SK", "SU", "ST", "SG"}};
+    return model >= 1 && model <= 4 ? nm[stat ? 1 : 0][model] : "";
+}
+/* the start of the arguments: a fixed start with gamma0 = 0 is the zero start */
+static int norm_start(int start, double gamma0) { return start == DFL_START_FIXED && gamma0 == 0 ? DFL_START_ZERO : start; }
+
+/* ---- the guard (handval of DFPar.jl): the classical (low-rank) engine for a classical design, the general engine's
+ * inversion on paths otherwise or where the classical one refuses; a warning (once a call) that names the case ---- */
+int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen)
+{
+    par_law_count(Q);
+    const dfl_design *D; double c, gamma0, gls; int start, model; const dfl_vol *vol;
+    par_law_ident(Q, &D, &c, &start, &gamma0, &gls, &vol, &model);
+    double c0 = par_law_c0(Q);
+    int st = norm_start(start, gamma0);
+    char head[400];
+    int k = snprintf(head, sizeof head, "the t-ratio's distribution, a design of %d regressors on %d pieces%s", D->K, D->np, D->first ? " (detrended first)" : "");
+    if (model && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, " (case %s)", case_name(model, st == DFL_START_STAT));
+    if (k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c = %g", c);
+    if (c0 != 0 && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c0 = %g", c0);
+    if (st != DFL_START_ZERO && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", start = %s", st == DFL_START_STAT ? "stationary" : "fixed");
+    if (st == DFL_START_FIXED && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gamma0 = %g", gamma0);
+    if (model) {
+        char e2[512]; dfl_spec S = {NULL, model, st, st == DFL_START_FIXED ? gamma0 : 0.0, NAN};
+        if (dfl_engine_dist_old(kind, 1, &q, &S, c, c0, DFL_ENGINE_CLASSICAL, 0, 0, v, e2, sizeof e2) == 0) {
+            det_warn("%s: the formula along parabolas leaves its table unresolved here, and values are taken from the classical engine", head);
+            return 0;
+        }
+    }
+    dfl_det_opts o; dfl_det_defaults(&o);
+    o.c0 = c0; o.start = start; o.gamma0 = gamma0; o.gls = gls; o.vol = vol;
+    if (dfl_det_dist_old(kind, D, 1, &q, c, &o, v, err, errlen)) return 1;
+    det_warn("%s: the formula along parabolas leaves its table unresolved here, and values are taken from the general engine's inversion on paths%s", head,
+             st == DFL_START_FIXED && !vol && c > 0 ? " (documented to 3.2e-6 only for a fixed start above the unit root)" : "");
+    return 0;
+}
+
+/* ---- the laws built (eight, the last used last), behind one lock that an evaluation holds: a law's tables are filled on
+ * first use and are not safe to fill from two threads at once (the workers of one vector call only read them) ---- */
+#define NLAWS 8
+static dfl_lock_t LAWLOCK = DFL_LOCK_INIT;
+static par_law *LAWQ[NLAWS]; static unsigned long long LAWK[NLAWS]; static int NLAW = 0;
+void par_cache_clear(void)
+{
+    dfl_lock(&LAWLOCK);
+    for (int i = 0; i < NLAW; i++) par_law_free(LAWQ[i]);
+    NLAW = 0;
+    dfl_unlock(&LAWLOCK);
+}
+int par_cache_size(void) { return NLAW; }
+static unsigned long long law_key(const dfl_design *D, double c, const par_args_t *a);
+/* (for the tests) the guard's count of the cached law of (D, c, a), or -1 where it is not cached */
+int par_cache_neng(const dfl_design *D, double c, const par_args_t *a)
+{
+    unsigned long long key = law_key(D, c, a); int n = -1;
+    dfl_lock(&LAWLOCK);
+    for (int i = 0; i < NLAW; i++) if (LAWK[i] == key) n = par_law_neng(LAWQ[i]);
+    dfl_unlock(&LAWLOCK);
+    return n;
+}
+int dfl_det_par_handed(const dfl_design *D, double c, const dfl_det_opts *o0)
+{
+    dfl_det_opts od; const dfl_det_opts *o = o0; if (!o) { dfl_det_defaults(&od); o = &od; }
+    if (!D) return -1;
+    par_args_t a = {o->c0, o->start, o->gamma0, o->gls, o->vol};
+    return par_cache_neng(D, c, &a);
+}
+static unsigned long long law_key(const dfl_design *D, double c, const par_args_t *a)
+{
+    unsigned long long h = det_design_key(D, a->gls);
+#define MIX(p, n) do { const unsigned char *b_ = (const unsigned char *) (p); for (size_t i_ = 0; i_ < (n); i_++) { h ^= b_[i_]; h *= 1099511628211ULL; } } while (0)
+    int st = norm_start(a->start, a->gamma0);
+    double g0 = st == DFL_START_FIXED ? a->gamma0 : 0.0, cc = (a->vol && a->vol->c) ? NAN : c;
+    unsigned long long nanbits = 0x7ff8000000000000ULL;
+    if (isnan(cc)) MIX(&nanbits, 8); else MIX(&cc, 8);
+    MIX(&a->c0, 8); MIX(&st, sizeof st); MIX(&g0, 8);
+    int nreg = a->vol ? a->vol->nreg : 0;
+    MIX(&nreg, sizeof nreg);
+    if (a->vol) {
+        if (nreg > 1) MIX(a->vol->breaks, (nreg - 1) * sizeof(double));
+        int hasom = a->vol->omega != NULL, hasc = a->vol->c != NULL;
+        MIX(&hasom, sizeof hasom); MIX(&hasc, sizeof hasc);
+        if (hasom) MIX(a->vol->omega, nreg * sizeof(double));
+        if (hasc) MIX(a->vol->c, nreg * sizeof(double));
+    }
+#undef MIX
+    return h;
+}
+/* the law from the cache, or built (call with LAWLOCK held) */
+static int law_get(const dfl_design *D, double c, const par_args_t *a, par_law **out, char *err, size_t errlen)
+{
+    unsigned long long key = law_key(D, c, a);
+    for (int i = 0; i < NLAW; i++) if (LAWK[i] == key) {
+        par_law *Q = LAWQ[i];
+        memmove(LAWQ + i, LAWQ + i + 1, (NLAW - 1 - i) * sizeof(par_law *)); memmove(LAWK + i, LAWK + i + 1, (NLAW - 1 - i) * sizeof(unsigned long long));
+        LAWQ[NLAW - 1] = Q; LAWK[NLAW - 1] = key;
+        *out = Q; return 0;
+    }
+    par_law *Q;
+    if (par_law_build(D, c, a, &Q, err, errlen)) return 1;
+    if (NLAW == NLAWS) {
+        par_law_free(LAWQ[0]);
+        memmove(LAWQ, LAWQ + 1, (NLAWS - 1) * sizeof(par_law *)); memmove(LAWK, LAWK + 1, (NLAWS - 1) * sizeof(unsigned long long));
+        NLAW--;
+    }
+    LAWQ[NLAW] = Q; LAWK[NLAW] = key; NLAW++;
+    *out = Q;
+    return 0;
+}
+
+/* ---- the checks of a call (par_check, par_args, and those of the engine's model) ---- */
+#define PAR_CMIN (-550.0)
+static void cstr(char *buf, size_t len, double c, const dfl_vol *vol)
+{
+    if (!(vol && vol->c)) { snprintf(buf, len, "%g", c); return; }
+    size_t o = (size_t) snprintf(buf, len, "[");
+    for (int i = 0; i < vol->nreg && o < len; i++) o += (size_t) snprintf(buf + o, len - o, "%s%g", i ? ", " : "", vol->c[i]);
+    if (o < len) snprintf(buf + o, len - o, "]");
+}
+static int par_check(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, char *err, size_t errlen)
+{
+    if (!D) { snprintf(err, errlen, "%s: no design", fn); return 1; }
+    if (o->method != DFL_DET_AUTO) { snprintf(err, errlen, "%s: the option method was removed: the t-ratio's distribution has one method, the formula along parabolas (method must be %d, auto)", fn, DFL_DET_AUTO); return 1; }
+    if (!o->verified && (o->rule != DFL_RULE_AUTO || !isnan(o->phi) || !isnan(o->hfac))) {
+        snprintf(err, errlen, "%s: the options rule, phi and hfac are rules of the old engines' inversion on paths: they apply to the check of verified = 1 only", fn); return 1;
+    }
+    if (o->n > 0 || o->ntail > 0) { snprintf(err, errlen, "%s: the options n and ntail (the nodes of the old engines' inversion on paths) do not apply", fn); return 1; }
+    if (o->rule < DFL_RULE_AUTO || o->rule > DFL_RULE_FINESTEP) { snprintf(err, errlen, "%s: rule must be one of DFL_RULE_AUTO .. DFL_RULE_FINESTEP", fn); return 1; }
+    int k = o->vol && o->vol->c ? o->vol->nreg : 1, fin = 1, le = 1, ge = 1;
+    for (int i = 0; i < k; i++) {
+        double ci = o->vol && o->vol->c ? o->vol->c[i] : c;
+        if (!isfinite(ci)) fin = 0; if (!(ci <= DFL_PAR_CMAX)) le = 0; if (!(ci >= PAR_CMIN)) ge = 0;
+    }
+    char cs[256]; cstr(cs, sizeof cs, c, o->vol);
+    if (!fin) { snprintf(err, errlen, "%s: c must be a finite real scalar (or, with vol, a vector of them)", fn); return 1; }
+    if (!le) { snprintf(err, errlen, "%s: c = %s: the distribution is computed for c <= %g (beyond, the transform is not resolved in double precision)", fn, cs, DFL_PAR_CMAX); return 1; }
+    if (!ge) { snprintf(err, errlen, "%s: c must be at least %g (the range in which the formula is checked)", fn, PAR_CMIN); return 1; }
+    if (!isfinite(o->c0)) { snprintf(err, errlen, "%s: c0 must be a finite real scalar", fn); return 1; }
+    if (!isfinite(o->gamma0)) { snprintf(err, errlen, "%s: gamma0 must be a finite real scalar", fn); return 1; }
+    if (o->start < 0 || o->start > 2) { snprintf(err, errlen, "%s: start must be zero (0), fixed (1) or stationary (2)", fn); return 1; }
+    double cm = c, cx = c; if (o->vol && o->vol->c) for (int i = 0; i < k; i++) { cm = i == 0 ? o->vol->c[0] : dmin(cm, o->vol->c[i]); cx = i == 0 ? o->vol->c[0] : dmax(cx, o->vol->c[i]); }
+    /* (a fixed start, gamma0 != 0, above DFL_PAR_CMAX_FIXED: the table is not resolved there and the old engines are not
+     * reliable; PAR_CMAX_FIXED of DFPar.jl) */
+    if (o->start == DFL_START_FIXED && o->gamma0 != 0 && cx > DFL_PAR_CMAX_FIXED) {
+        snprintf(err, errlen, "%s: c = %s with a fixed start (gamma0 = %g): with a fixed start the distribution is computed for c <= %g (beyond, the formula's table is not resolved and the old engines are not reliable)",
+                 fn, cs, o->gamma0, DFL_PAR_CMAX_FIXED);
+        return 1;
+    }
+    if (o->start == DFL_START_STAT && cm > -1e-4) { snprintf(err, errlen, "%s: a stationary start needs c < 0, and requires c <= -1e-4: closer to zero the variance -1/(2c) of the start is too large for the quadrature", fn); return 1; }
+    if (!(o->verified == 0 || o->verified == 1)) { snprintf(err, errlen, "%s: verified must be 0 or 1", fn); return 1; }
+    if (!o->vol) {
+        /* (the general engine's range above the unit root, gen_cmax: 10 with deterministic terms and a fixed start; no
+         * longer reached, as c <= 12 and a fixed start c <= 3 are checked above) */
+        double cb = dfl_det_cmax(D, o->start, o->gamma0);
+        if (c > cb) {
+            snprintf(err, errlen, "%s at c = %g: the general engine computes up to c = %g for this design and start (%g without deterministic terms; with them %g, and %g with a fixed start; above, the roots of its transform are no longer resolved in double precision)",
+                     fn, c, cb, DFL_DET_CMAX0, DFL_DET_CMAX, DFL_DET_CMAX_FIXED);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ---- verified = 1: the values a second time by the old checked evaluation (par_verify): the classical engine with
+ * verified = 1 for a classical case without vol, the general engine's checked inversion otherwise; a warning where the two
+ * differ by more than vtol (the density relative to max(1, f)); where the old engines refuse, an error ---- */
+static int par_verify(const char *fn, int kind, int n, const double *v, const dfl_design *D, const double *xs, double c, const dfl_det_opts *o, char *err, size_t errlen)
+{
+    int st = norm_start(o->start, o->gamma0);
+    int cas = o->vol ? 0 : par_classical_model(D, st, o->gls);
+    double *w = malloc((n + 1) * sizeof(double)); char e2[1024]; int rc;
+    det_warn_hold(1);
+    if (cas) {
+        dfl_spec S = {NULL, cas, st, st == DFL_START_FIXED ? o->gamma0 : 0.0, NAN};
+        rc = dfl_engine_dist_old(kind, n, xs, &S, c, o->c0, DFL_ENGINE_CLASSICAL, 0, 1, w, e2, sizeof e2);
+    } else {
+        dfl_det_opts o2 = *o; o2.verified = 1; o2.method = DFL_DET_AUTO;
+        rc = dfl_det_dist_old(kind, D, n, xs, c, &o2, w, e2, sizeof e2);
+    }
+    det_warn_hold(0);
+    if (rc) { snprintf(err, errlen, "%s: verified = 1: there is no second evaluation of this case (the old engines refuse it: %s)", fn, e2); free(w); return 1; }
+    /* (the largest difference, NaN counted as the largest, as argmax of DFLimit.jl) */
+    int kmax = 0; double dmx = -1;
+    for (int k = 0; k < n; k++) {
+        double d = fabs(v[k] - w[k]) / (kind == 1 ? dmax(1.0, fabs(w[k])) : 1.0);
+        if (isnan(d)) { kmax = k; dmx = NAN; break; }
+        if (d > dmx) { dmx = d; kmax = k; }
+    }
+    if (n > 0 && dmx > o->vtol) {
+        char eng[64]; if (cas) snprintf(eng, sizeof eng, "the classical engine (case %s, verified = 1)", case_name(cas, st == DFL_START_STAT));
+        det_warn("%s, verified = 1: the formula along parabolas and %s differ by %.3g at x = %.17g (%.17g and %.17g), more than vtol = %g; the formula's value is returned",
+                 fn, cas ? eng : "the general engine's checked inversion on paths", dmx, xs[kmax], v[kmax], w[kmax], o->vtol);
+    }
+    free(w);
+    return 0;
+}
+
+/* ---- the core of the t-ratio functions (rho = 1) ---- */
+int det_par_dist(const char *fn, int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen)
+{
+    if (par_check(fn, D, c, o, err, errlen)) return 1;
+    par_args_t a = {o->c0, o->start, o->gamma0, o->gls, o->vol};
+    det_warn_hold(1);
+    dfl_lock(&LAWLOCK);
+    par_law *Q; int rc = law_get(D, c, &a, &Q, err, errlen);
+    if (!rc) rc = par_values(Q, kind, n, x, out, err, errlen);
+    dfl_unlock(&LAWLOCK);
+    det_warn_hold(0);
+    if (!rc && o->verified) {
+        double *xf = malloc((n + 1) * sizeof(double)), *vf = malloc((n + 1) * sizeof(double)); int m = 0;
+        for (int k = 0; k < n; k++) if (isfinite(x[k]) && !(kind == 1 && isinf(out[k]))) { xf[m] = x[k]; vf[m++] = out[k]; }
+        rc = par_verify(fn, kind, m, vf, D, xf, c, o, err, errlen);
+        free(xf); free(vf);
+    }
+    return rc;
+}
+int det_par_quantile(const char *fn, const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen)
+{
+    if (par_check(fn, D, c, o, err, errlen)) return 1;
+    for (int k = 0; k < n; k++) if (!(p[k] > 0 && p[k] < 1)) { snprintf(err, errlen, "%s: p must lie in (0, 1)", fn); return 1; }
+    if (isnan(x0)) x0 = -1.5;
+    if (!isfinite(x0)) { snprintf(err, errlen, "%s: x0 must be a finite real scalar (NaN: the default -1.5)", fn); return 1; }
+    if (tol == INFINITY) { snprintf(err, errlen, "%s: tol must be a positive finite number (NaN or <= 0: the default 1e-11)", fn); return 1; }
+    if (!(tol > 0)) tol = 1e-11;
+    par_args_t a = {o->c0, o->start, o->gamma0, o->gls, o->vol};
+    det_warn_hold(1);
+    dfl_lock(&LAWLOCK);
+    par_law *Q; int rc = law_get(D, c, &a, &Q, err, errlen);
+    for (int k = 0; k < n && !rc; k++) rc = par_quantile1(Q, p[k], x0, tol, &q[k], err, errlen);
+    dfl_unlock(&LAWLOCK);
+    det_warn_hold(0);
+    if (!rc && o->verified) rc = par_verify(fn, 2, n, p, D, q, c, o, err, errlen);
+    return rc;
+}
+
+/* ---- the general engine's interface ---- */
+int dfl_det_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o0, double *out, char *err, size_t errlen)
+{
+    dfl_det_opts od; const dfl_det_opts *o = o0; if (!o) { dfl_det_defaults(&od); o = &od; }
+    if (o->rho != 1) return dfl_det_dist_old(kind, D, n, x, c, o, out, err, errlen);
+    det_warn_clear();
+    if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
+    return det_par_dist(kind == 2 ? "dist_cdf" : "dist_pdf", kind, D, n, x, c, o, out, err, errlen);
+}
+int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o0, double *q, char *err, size_t errlen)
+{
+    dfl_det_opts od; const dfl_det_opts *o = o0; if (!o) { dfl_det_defaults(&od); o = &od; }
+    if (o->rho != 1) return dfl_det_quantile_old(D, n, p, c, x0, tol, o, q, err, errlen);
+    det_warn_clear();
+    return det_par_quantile("dist_quantile", D, n, p, c, x0, tol, o, q, err, errlen);
+}

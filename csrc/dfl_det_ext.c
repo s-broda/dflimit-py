@@ -144,7 +144,7 @@ static int mixture_both(const dfl_design *D, int nx, const double *x, double c, 
     for (int k = 0; k < N; k++) { Fq[k] = q[k] < lo ? 0.0 : 1.0; if (lo <= q[k] && q[k] <= hi) { ib[nb] = k; qb[nb++] = q[k]; } }
     if (nb > 0) {
         dfl_det_opts o; dfl_det_defaults(&o); o.c0 = c0; o.start = start; o.gamma0 = g0; o.verified = verified;
-        rc = dfl_det_dist(2, D, nb, qb, c, &o, vb, err, errlen);
+        rc = dfl_det_dist_old(2, D, nb, qb, c, &o, vb, err, errlen);
         if (!rc) {
             /* (where the line integral, the engine's default for these designs at c0 = 0, returns a value that is not
              * finite, the inversion on paths: case DK at c = 0 gives NaN at x = -7.8125 and below x = 1e-150) */
@@ -152,7 +152,7 @@ static int mixture_both(const dfl_design *D, int nx, const double *x, double c, 
             for (int j = 0; j < nb; j++) { Fq[ib[j]] = vb[j]; if (!isfinite(vb[j])) { ib[nn] = ib[j]; qb[nn++] = qb[j]; } }
             if (nn > 0) {
                 o.method = DFL_DET_PATHS;
-                rc = dfl_det_dist(2, D, nn, qb, c, &o, vb, err, errlen);
+                rc = dfl_det_dist_old(2, D, nn, qb, c, &o, vb, err, errlen);
                 if (!rc) for (int j = 0; j < nn; j++) Fq[ib[j]] = vb[j];
             }
         }
@@ -218,7 +218,7 @@ static int cov_dist_(int kind, const dfl_design *D, int n, const double *x, doub
         int rc;
         if (rho == -1) {
             dfl_det_opts o1; dfl_det_defaults(&o1); o1.c0 = o->c0; o1.start = o->start; o1.gamma0 = o->gamma0; o1.verified = o->verified;
-            rc = dfl_det_dist(kind, D, n, mx, c, &o1, out, err, errlen);
+            rc = dfl_det_dist_old(kind, D, n, mx, c, &o1, out, err, errlen);
         } else { dfl_det_opts o1 = *o; o1.rho = -rho; rc = cov_dist_(kind, D, n, mx, c, &o1, out, err, errlen); }
         free(mx);
         if (!rc && kind == 2) for (int k = 0; k < n; k++) out[k] = isnan(out[k]) ? NAN : 1 - out[k];
@@ -266,7 +266,7 @@ static int cov_quantile1(const dfl_design *D, double p, double c, double x0, dou
         double pp = 1 - p, qq; int rc;
         if (rho == -1) {
             dfl_det_opts o1; dfl_det_defaults(&o1); o1.c0 = o->c0; o1.start = o->start; o1.gamma0 = o->gamma0;
-            rc = dfl_det_quantile(D, 1, &pp, c, -x0, tol, &o1, &qq, err, errlen);
+            rc = dfl_det_quantile_old(D, 1, &pp, c, -x0, tol, &o1, &qq, err, errlen);
         } else { dfl_det_opts o1 = *o; o1.rho = -rho; rc = cov_quantile1(D, pp, c, -x0, tol, &o1, &qq, err, errlen); }
         if (!rc) *q = -qq;
         return rc;

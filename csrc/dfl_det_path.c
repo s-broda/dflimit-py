@@ -5,6 +5,7 @@
  * (the tables of data/paths, dfl_det_tables.c).  The contour follows a transform model (det_tm): the engine's model or the
  * model of volatility and persistence regimes (src/DFDet_vol.jl), whose construction and paths are cached here too. */
 #include "dfl_det_int.h"
+#include "dfl_par_int.h"
 
 /* ---- the transform model: its work space, its transform at t and its t_* ---- */
 static det_tm tm_of_model(const det_model *Mo) { det_tm T = {Mo, NULL, Mo->r, Mo->rp, Mo->rm, Mo->start, Mo->g0}; return T; }
@@ -119,6 +120,7 @@ void dfl_det_empty_caches(void)
     NPATHC = NLINEC = NPREPC = 0;
     dfl_unlock(&CLOCK_);
     det_line_empty_cache();      /* (the providers of the line integral, dfl_det_line.c) */
+    par_cache_clear();           /* (the laws of the formula along parabolas, dfl_par_api.c) */
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */

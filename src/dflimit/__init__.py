@@ -10,7 +10,10 @@ their C engine (a port of the Julia reference implementation; the same functions
 exist in R, MATLAB and Julia).
 
 - `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`, `ltratio_mom`: the t-ratio, cases DK, DU, DT (zero or fixed start),
-  SK, SU, ST (stationary start) and DG (GLS-detrended trend case);
+  SK, SU, ST (stationary start) and DG (GLS-detrended trend case), or any design; the distribution function, density
+  and quantiles (and `dist_cdf`, `dist_pdf`, `dist_quantile`) by the form along parabolas of the lead paper's inversion
+  formula, one method for every case and design, ``c <= 12`` (``c <= 3`` with a fixed start; no keywords ``method`` or
+  ``engine``);
 - `coef_cdf`, `coef_icdf`, `coef_mom`: the coefficient statistic n(phi^ - phi0) (its density `coef_pdf` also takes a
   case code);
 - `adfmax_cdf`, `adfmax_pdf`, `adfmax_icdf`: the ADFmax test of Leybourne (1995);
@@ -24,8 +27,8 @@ given by a function or by the regressor matrix of a sample; the inversion on pat
 of the joint moment generating function):
 
 - the designs `Design`, `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, which the
-  functions above take in place of the case, with the keyword ``engine`` ("auto", "classical", "general") of the
-  router over the two engines;
+  functions above take in place of the case (the functions other than the t-ratio's distribution with the keyword
+  ``engine``, "auto", "classical", "general", of the router over the two engines);
 - `dist_cdf`, `dist_pdf`, `dist_quantile`, `dist_moments`, `coef_pdf`, `coef_quantile`, `coef_cdf_gp`,
   `local_power`, `lin_cdf`, `lin_pdf`, `lin_quantile`, `v_cdf`, `v_pdf`, `adfmax_quantile`, `region_prob`: its
   functions of a design, with the start, the fixed start, a local null value, GLS detrending and ``verified``;
@@ -63,7 +66,7 @@ from ._threads import default_threads as _default_threads
 from ._threads import ltratio_threads
 from ._utils import Result
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "ltratio_cdf", "ltratio_pdf", "ltratio_icdf", "ltratio_mom",

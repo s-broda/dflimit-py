@@ -17,7 +17,7 @@ import numpy as np
 from . import _engine
 from ._design import Design
 from ._ext import RHO_DOC, VOL_DOC, ext_active, ext_args
-from ._route import engine_of, gls_value, route_tuple, route_x, spec_of, start_code, warn_lines
+from ._route import engine_of, gls_value, removed_args, route_tuple, route_x, spec_of, start_code, warn_lines
 from ._utils import Result, dfl_flag, dfl_imethod, dfl_num, dfl_posint, dfl_real, dfl_shape, engine_call, f64, fill_doc
 
 # the operations of _engine.det (det_run in _engine.c)
@@ -26,6 +26,7 @@ from ._utils import Result, dfl_flag, dfl_imethod, dfl_num, dfl_posint, dfl_real
 DET_Q, DET_COEF_Q, DET_LIN_Q, DET_ADF_Q, DET_PT_Q, DET_LM_Q, DET_MZA_Q, DET_MSB_Q = range(30, 38)
 DET_PT_POW, DET_LM_POW = 50, 51
 DET_T3_CDF, DET_T3_PDF, DET_T3_Q = 60, 61, 62
+DET_CDF_OLD, DET_PDF_OLD, DET_Q_OLD = 70, 71, 72
 
 OPTS_DOC = """\
 c : float, default 0
@@ -138,6 +139,26 @@ RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "fine
         ``"outer"`` take twice the step of that hyperbola."""
 
 
+PAR_VERIFIED_DOC = """verified : bool, default False
+        False: the formula's values; True: also a second evaluation by the old checked engines (the classical engine for
+        a classical case, the general engine's checked inversion on paths with the rule ``rule`` otherwise), with a
+        ``RuntimeWarning`` where the two differ by more than 1e-9 (the density relative to max(1, f)); a ``ValueError``
+        where the old engines refuse the case."""
+
+PAR_RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "finestep"}, default "auto"
+        With ``verified=True`` only (a ``ValueError`` otherwise): the rule of the old general engine's checked
+        inversion on paths."""
+
+KW_DOC = """**kw
+        With ``rho != 1`` only: ``method`` of the old general engine ("auto", "lines" or "mixture"). Without a normal
+        component it was removed, and giving it raises a ``ValueError``."""
+
+PAR_NOTES_DOC = """The distribution function, density and quantiles are computed by the formula along parabolas, one method for
+    every design, start, ``c`` and ``c0`` (see `ltratio_cdf`, Notes, "Method"): ``c`` must be at most 12 (every ``c``
+    of a volatility path; at most 3 with a fixed start, ``gamma0 != 0``) and at least -550; the laws built are kept in a cache (`empty_caches`), and a vector of points
+    is spread over the threads. A normal component (``rho != 1``) is computed by the old general engine as before."""
+
+
 _NOOPTS = (0.0, 0, 0.0, math.nan, 0)
 
 
@@ -180,12 +201,12 @@ def _quantiles(op, D, p, c, opts, *par):
     return dfl_shape(_call(op, D, a.ravel(), c, opts, *par).copy(), a)
 
 
-@fill_doc(opts=OPTS_DOC, verified=VERIFIED_DOC, notes=NOTES_DOC, method=METHOD_DOC, rule=RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
-def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, method="auto", rule="auto", vol=None, rho=1):
-    """Distribution function of the limit of the Dickey-Fuller t-ratio for a design, by the general engine.
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
+def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1, **kw):
+    """Distribution function of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
     The limit (U - c0 V)/sqrt(V) of the t-ratio of phi = phi0 = 1 + c0/n in the regression of y_t on d(t/n) and
-    y_{t-1}, d the design, under phi = 1 + c/n.
+    y_{t-1}, d the design, under phi = 1 + c/n; the computation of `ltratio_cdf` (see its Notes, "Method").
 
     Parameters
     ----------
@@ -195,7 +216,7 @@ def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
         The points. ``-inf``, ``inf`` and ``nan`` give 0, 1 and ``nan``.
     {opts}
     {verified}
-    {method}
+    {kw}
     {rule}
     {vol}
     {rho}
@@ -224,13 +245,17 @@ def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     >>> dist_cdf(perron("C", [0.3, 0.7]), [-5, -4, -3], -5)
     array([0.030755..., 0.292180..., 0.790536...])
     """
-    e = ext_args(vol, rho, c, "dist_cdf")
-    return _values(DET_CDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, method, rule, e))
+    method, _ = removed_args("dist_cdf", rho, kw, engine=False)
+    if float(rho) != 1:
+        return _dist_cdf_old(D, x, c, c0=c0, start=start, gamma0=gamma0, gls=gls, verified=verified, method=method, rule=rule,
+                             vol=vol, rho=rho)
+    e = ext_args(vol, 1.0, c, "dist_cdf")
+    return _values(DET_CDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e))
 
 
-@fill_doc(opts=OPTS_DOC, verified=VERIFIED_DOC, notes=NOTES_DOC, method=METHOD_DOC, rule=RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
-def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, method="auto", rule="auto", vol=None, rho=1):
-    """Density of the limit of the Dickey-Fuller t-ratio for a design, by the general engine.
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
+def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1, **kw):
+    """Density of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
     For a design whose numerator has rank one (no deterministic terms, GLS detrending) with ``c0 > 0`` the density is
     infinite at the tangency x = -sqrt(4 c0 a) (a = 1/2, or (1 + gamma0^2)/2 with a fixed start), and ``inf`` is
@@ -244,7 +269,7 @@ def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
         The points. ``-inf``, ``inf`` and ``nan`` give 0, 0 and ``nan``.
     {opts}
     {verified}
-    {method}
+    {kw}
     {rule}
     {vol}
     {rho}
@@ -273,18 +298,21 @@ def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     >>> dist_pdf(trend(2), -3.8)               # the quadratic trend at the unit root
     0.142477...
     """
-    e = ext_args(vol, rho, c, "dist_pdf")
-    return _values(DET_PDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, method, rule, e))
+    method, _ = removed_args("dist_pdf", rho, kw, engine=False)
+    if float(rho) != 1:
+        return _dist_pdf_old(D, x, c, c0=c0, start=start, gamma0=gamma0, gls=gls, verified=verified, method=method, rule=rule,
+                             vol=vol, rho=rho)
+    e = ext_args(vol, 1.0, c, "dist_pdf")
+    return _values(DET_PDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e))
 
 
-@fill_doc(opts=OPTS_DOC, notes=NOTES_DOC, method=METHOD_DOC, rule=RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
-def dist_quantile(D, p, c=0, *, x0=-2, tol=1e-9, c0=0, start=None, gamma0=0, gls=None, method="auto", rule="auto", vol=None,
-                  rho=1):
-    """Quantiles of the limit of the Dickey-Fuller t-ratio for a design, by the general engine.
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
+def dist_quantile(D, p, c=0, *, x0=None, tol=None, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None,
+                  rho=1, **kw):
+    """Quantiles of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
-    Newton's method from ``x0`` on `dist_cdf` with `dist_pdf` from the same evaluation (the step limited to 1), the
-    safeguarded search where it does not converge. `ltratio_icdf` with a design starts each quantile at the normal
-    approximation from the moments instead.
+    A bracket by doubling steps from ``x0``, then Newton's method on `dist_cdf` with `dist_pdf`, safeguarded by
+    bisection, to ``|dx| < tol`` (as `ltratio_icdf`).
 
     Parameters
     ----------
@@ -293,11 +321,13 @@ def dist_quantile(D, p, c=0, *, x0=-2, tol=1e-9, c0=0, start=None, gamma0=0, gls
     p : array_like
         The probabilities, in (0, 1).
     {opts}
-    x0 : float, default -2
-        The start of the search.
-    tol : float, default 1e-9
-        The tolerance on the quantile.
-    {method}
+    x0 : float, optional
+        The start of the search (None: -1.5; with ``rho != 1`` the old default -2).
+    tol : float, optional
+        The tolerance on the quantile (None: 1e-11; with ``rho != 1`` the old default 1e-9).
+    {verified}
+    {rule}
+    {kw}
     {vol}
     {rho}
 
@@ -320,8 +350,34 @@ def dist_quantile(D, p, c=0, *, x0=-2, tol=1e-9, c0=0, start=None, gamma0=0, gls
     >>> dist_quantile(perron("C", 0.3), [0.01, 0.05, 0.10])     # critical values of Perron's model C
     array([-4.625894..., -4.072544..., -3.782146...])
     """
+    method, _ = removed_args("dist_quantile", rho, kw, engine=False)
+    if float(rho) != 1:
+        # (a normal component: the old function with the arguments given, its own defaults otherwise)
+        return _dist_quantile_old(D, p, c, x0=-2 if x0 is None else x0, tol=1e-9 if tol is None else tol, c0=c0, start=start,
+                                  gamma0=gamma0, gls=gls, method=method, rule=rule, vol=vol, rho=rho)
+    e = ext_args(vol, 1.0, c, "dist_quantile")
+    return _quantiles(DET_Q, D, p, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e),
+                      -1.5 if x0 is None else dfl_num(x0, "x0"), 1e-11 if tol is None else dfl_num(tol, "tol"))
+
+
+def _dist_cdf_old(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, method="auto", rule="auto", vol=None, rho=1):
+    """The general engine's distribution function of versions up to 0.5.0 (method, rule): the tests of the old
+    engines, a normal component, the region of the parabola."""
+    e = ext_args(vol, rho, c, "dist_cdf")
+    return _values(DET_CDF_OLD, D, x, e[0], _opts(c0, start, gamma0, gls, verified, method, rule, e))
+
+
+def _dist_pdf_old(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, method="auto", rule="auto", vol=None, rho=1):
+    """The general engine's density of versions up to 0.5.0 (see `_dist_cdf_old`)."""
+    e = ext_args(vol, rho, c, "dist_pdf")
+    return _values(DET_PDF_OLD, D, x, e[0], _opts(c0, start, gamma0, gls, verified, method, rule, e))
+
+
+def _dist_quantile_old(D, p, c=0, *, x0=-2, tol=1e-9, c0=0, start=None, gamma0=0, gls=None, method="auto", rule="auto", vol=None,
+                  rho=1):
+    """The general engine's quantiles of versions up to 0.5.0 (see `_dist_cdf_old`)."""
     e = ext_args(vol, rho, c, "dist_quantile")
-    return _quantiles(DET_Q, D, p, e[0], _opts(c0, start, gamma0, gls, method=method, rule=rule, ext=e), dfl_num(x0, "x0"),
+    return _quantiles(DET_Q_OLD, D, p, e[0], _opts(c0, start, gamma0, gls, method=method, rule=rule, ext=e), dfl_num(x0, "x0"),
                       dfl_num(tol, "tol"))
 
 
@@ -842,7 +898,7 @@ def region_prob(D, bnd, c=0, *, start=None, gamma0=0, gls=None):
     if t == "line":
         return lin_cdf(D, el("b"), el("a"), c, start=start, gamma0=gamma0, gls=gls)
     if t == "parabola":
-        return dist_cdf(D, el("x"), c, c0=el("c0", 0), start=start, gamma0=gamma0, gls=gls)
+        return _dist_cdf_old(D, el("x"), c, c0=el("c0", 0), start=start, gamma0=gamma0, gls=gls)
     if t in ("wap", "fun"):
         raise ValueError(f"region_prob: the boundary type {t} is not available by the general engine (its kernels are in "
                          "closed form for boundaries quadratic in sqrt(V) only); the type wap is the classical "

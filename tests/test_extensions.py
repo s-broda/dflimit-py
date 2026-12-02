@@ -9,10 +9,14 @@ import re
 
 import numpy as np
 import pytest
+from dflimit._ltratio import _ltratio_pdf_old as ltratio_pdf_old  # (the old function)
+from dflimit._ltratio import _ltratio_icdf_old as ltratio_icdf_old  # (the old functions)
 
 import dflimit
 from dflimit import (cadf_c0, detrend_first, dist_cdf, dist_pdf, dist_quantile, hegy_t3_cdf, hegy_t3_pdf, hegy_t3_quantile,
                      ltratio_cdf, ltratio_icdf, ltratio_pdf, perron, predictive_c0, trend, volpath)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old  # (the old functions)
+from dflimit._general import _dist_cdf_old as dist_cdf_old, _dist_pdf_old as dist_pdf_old, _dist_quantile_old as dist_quantile_old  # (the old functions)
 
 REF = os.path.join(os.path.dirname(__file__), "ref", "ext_ref.txt")
 
@@ -72,14 +76,14 @@ def test_reference(w):
     if tag == "rval":
         D, c, kw, k = _var(w, 2)
         c0 = float(w[k]); x, k = _vec(w, k + 1); ref, k = _vec(w, k); tol = float(w[k])
-        got = (dist_cdf if w[1] == "cdf" else dist_pdf)(D, x, c, c0=c0, **kw)
+        got = (dist_cdf_old if w[1] == "cdf" else dist_pdf_old)(D, x, c, c0=c0, **kw)
     elif tag == "rquant":
         D, c, kw, k = _var(w, 1)
         c0, p, ref, tol = (float(v) for v in w[k:k + 4])
-        got = dist_quantile(D, p, c, c0=c0, **kw)
+        got = dist_quantile_old(D, p, c, c0=c0, **kw)
     elif tag == "rcase":
         # (the case strings SU, ST, DG with a volatility path; for icdf x holds the probabilities)
-        f = {"cdf": ltratio_cdf, "pdf": ltratio_pdf, "icdf": ltratio_icdf}[w[1]]
+        f = {"cdf": ltratio_cdf_old, "pdf": ltratio_pdf_old, "icdf": ltratio_icdf_old}[w[1]]
         cas, V, nc = w[2], VOLS[int(w[3])], int(w[4])
         c = [float(v) for v in w[5:5 + nc]]
         k = 5 + nc
@@ -91,7 +95,7 @@ def test_reference(w):
         c0, x, ref, tol = (float(v) for v in w[k:k + 4])
         frag = " ".join(w[w.index("|") + 1:])
         with pytest.warns(RuntimeWarning, match=re.escape(frag)):
-            got = dist_cdf(D, x, c, c0=c0, **kw)
+            got = dist_cdf_old(D, x, c, c0=c0, **kw)
     elif tag in ("vval", "vquant"):
         k0 = 2 if tag == "vval" else 1
         D, V, nc = DESIGNS[int(w[k0])], VOLS[int(w[k0 + 1])], int(w[k0 + 2])
@@ -99,18 +103,18 @@ def test_reference(w):
         k = k0 + 3 + nc
         if tag == "vval":
             c0 = float(w[k]); x, k = _vec(w, k + 1); ref, k = _vec(w, k); tol = float(w[k])
-            got = (dist_cdf if w[1] == "cdf" else dist_pdf)(D, x, c, c0=c0, vol=V)
+            got = (dist_cdf_old if w[1] == "cdf" else dist_pdf_old)(D, x, c, c0=c0, vol=V)
         else:
             c0, p, ref, tol = (float(v) for v in w[k:k + 4])
-            got = dist_quantile(D, p, c, c0=c0, vol=V)
+            got = dist_quantile_old(D, p, c, c0=c0, vol=V)
     elif tag == "cval":
         D = DESIGNS[int(w[2])]; st = ("zero", "fixed", "stationary")[int(w[3])]
         g0, c, c0, rho = (float(v) for v in w[4:8]); m = "auto" if rho == 0 else w[8]
         x, k = _vec(w, 9); ref, k = _vec(w, k); tol = float(w[k])
-        got = (dist_cdf if w[1] == "cdf" else dist_pdf)(D, x, c, c0=c0, start=st, gamma0=g0, rho=rho, method=m)
+        got = (dist_cdf_old if w[1] == "cdf" else dist_pdf_old)(D, x, c, c0=c0, start=st, gamma0=g0, rho=rho, method=m)
     elif tag == "cquant":
         D = DESIGNS[int(w[1])]; c, c0, rho, p, ref, tol = (float(v) for v in w[4:10])
-        got = dist_quantile(D, p, c, c0=c0, rho=rho)
+        got = dist_quantile_old(D, p, c, c0=c0, rho=rho)
     elif tag == "sval":
         D = DESIGNS[int(w[2])]; c, c0 = float(w[3]), float(w[4]); vid = int(w[5])
         x, k = _vec(w, 6); ref, k = _vec(w, k); tol = float(w[k])
@@ -155,17 +159,17 @@ ERRORS = [
     (lambda: dist_cdf(trend(0), -2, -5, rho=1.5), "rho must lie in [-1, 1]"),
     (lambda: dist_cdf(trend(1), -2, -5, rho=0.5, gls=-13.5), "GLS detrending"),
     (lambda: dist_cdf(trend(0), -2, -5, rho=0.5, gamma0=1, method="lines"), "zero or a stationary start"),
-    (lambda: dist_cdf(trend(0), -2, -5, vol=volpath([0.3], [1, 3]), method="line"), "method must be 'auto' or 'paths'"),
+    (lambda: dist_cdf_old(trend(0), -2, -5, vol=volpath([0.3], [1, 3]), method="line"), "method must be 'auto' or 'paths'"),
     # (the methods of rho without it: the refusal and the message of DFLimit.jl, November 26, 2026)
     *[(f, "method must be 'auto', 'line' (the line integral with the explicit kernel) or 'paths' (the inversion on paths "
           "around the roots)")
       for m in ("lines", "mixture")
-      for f in (lambda m=m: dist_cdf(trend(0), -2, -5, method=m), lambda m=m: dist_pdf(trend(0), -2, -5, method=m),
-                lambda m=m: dist_quantile(trend(0), 0.05, -5, method=m))],
+      for f in (lambda m=m: dist_cdf_old(trend(0), -2, -5, method=m), lambda m=m: dist_pdf_old(trend(0), -2, -5, method=m),
+                lambda m=m: dist_quantile_old(trend(0), 0.05, -5, method=m))],
     (lambda: cadf_c0(-5, 0), "not be 0"),
     (lambda: predictive_c0(-5, 1.5), "not be 0"),
     (lambda: hegy_t3_cdf(trend(0), 1, 1), "must be at most 0"),
-    (lambda: ltratio_cdf(-2, "DU", 0, vol=volpath([0.3], [1, 3]), engine="classical"), "engine classical"),
+    (lambda: ltratio_cdf_old(-2, "DU", 0, vol=volpath([0.3], [1, 3]), engine="classical"), "engine classical"),
 ]
 
 
@@ -191,11 +195,11 @@ def test_limiting_cases():
     xs = np.array([-4, -2.86, -1, 0.5])
     T0 = trend(0)
     # one regime is the engine itself; a dummy regime boundary at a constant variance is the engine's paths to rounding
-    assert np.array_equal(dist_cdf(T0, xs, -10, vol=volpath([])), dist_cdf(T0, xs, -10))
-    assert dist_quantile(trend(1), 0.05, 0, vol=volpath([])) == dist_quantile(trend(1), 0.05, 0)
+    assert np.array_equal(dist_cdf_old(T0, xs, -10, vol=volpath([])), dist_cdf_old(T0, xs, -10))
+    assert dist_quantile_old(trend(1), 0.05, 0, vol=volpath([])) == dist_quantile_old(trend(1), 0.05, 0)
     for c in (0, -10):
-        assert np.max(np.abs(dist_cdf(T0, xs, c, vol=volpath([0.4])) - dist_cdf(T0, xs, c, method="paths"))) < 1e-12
-        assert np.max(np.abs(dist_pdf(T0, xs, c, vol=volpath([0.4])) - dist_pdf(T0, xs, c, method="paths"))) < 1e-12
+        assert np.max(np.abs(dist_cdf_old(T0, xs, c, vol=volpath([0.4])) - dist_cdf_old(T0, xs, c, method="paths"))) < 1e-12
+        assert np.max(np.abs(dist_pdf_old(T0, xs, c, vol=volpath([0.4])) - dist_pdf_old(T0, xs, c, method="paths"))) < 1e-12
     # the regime variants at a dummy regime boundary, a constant variance and the same c on both regimes: the engine
     # itself (its paths) with the same detrending, design and start (GLS detrending, the statistic that detrends first,
     # the stationary start; within about 1e-14)
@@ -203,31 +207,31 @@ def test_limiting_cases():
     for D, c, kw in ((trend(1), 0, {"gls": -13.5}), (perron("C", 0.4), -10, {"gls": -13.5}),
                      (detrend_first(trend(1)), 0, {}), (detrend_first(trend(2)), -10, {}),
                      (T0, -2, {"start": "stationary"}), (perron("A", 0.3), -10, {"start": "stationary"})):
-        for f in (dist_cdf, dist_pdf):
+        for f in (dist_cdf_old, dist_pdf_old):
             got, ref = f(D, xs, [c, c], vol=V1, **kw), f(D, xs, c, method="paths", **kw)
             assert np.max(np.abs(got - ref)) < 1e-10, (f.__name__, D.name, c, kw)
     # one regime with a fixed start is the engine itself (a fixed start is refused under more than one regime only)
-    assert dist_cdf(T0, -2, -5, vol=volpath([]), gamma0=1) == dist_cdf(T0, -2, -5, gamma0=1)
+    assert dist_cdf_old(T0, -2, -5, vol=volpath([]), gamma0=1) == dist_cdf_old(T0, -2, -5, gamma0=1)
     # the endpoints and the reflection of rho
     x4 = np.array([-3, -1, 0.5, 2])
     phi = np.array([0.5 * math.erfc(-v / math.sqrt(2)) for v in x4])
-    assert np.max(np.abs(dist_cdf(T0, x4, -5, rho=0) - phi)) < 1e-15
-    assert np.max(np.abs(dist_cdf(T0, x4, -5, rho=-1) - (1 - dist_cdf(T0, -x4, -5)))) < 1e-15
-    assert np.max(np.abs(dist_cdf(T0, x4, -5, rho=-0.7, method="lines") - (1 - dist_cdf(T0, -x4, -5, rho=0.7, method="lines")))) < 1e-15
+    assert np.max(np.abs(dist_cdf_old(T0, x4, -5, rho=0) - phi)) < 1e-15
+    assert np.max(np.abs(dist_cdf_old(T0, x4, -5, rho=-1) - (1 - dist_cdf_old(T0, -x4, -5)))) < 1e-15
+    assert np.max(np.abs(dist_cdf_old(T0, x4, -5, rho=-0.7, method="lines") - (1 - dist_cdf_old(T0, -x4, -5, rho=0.7, method="lines")))) < 1e-15
     assert abs(cadf_c0(-5, math.sqrt(0.5)) - 5) < 1e-13
     assert abs(predictive_c0(-5, -0.95, 1) - (-5 + 1 / 0.95)) < 1e-14
     # the classical functions take vol and rho (the general engine for the case's design)
     V2 = volpath([0.3], [1, 3])
-    assert np.max(np.abs(ltratio_cdf([-3, -2], "DU", -5, vol=V2) - dist_cdf(T0, [-3, -2], -5, vol=V2))) < 1e-15
-    q = ltratio_icdf(0.05, "DU", 0, vol=V2)
-    assert abs(ltratio_cdf(q, "DU", 0, vol=V2) - 0.05) < 1e-9
+    assert np.max(np.abs(ltratio_cdf_old([-3, -2], "DU", -5, vol=V2) - dist_cdf_old(T0, [-3, -2], -5, vol=V2))) < 1e-15
+    q = ltratio_icdf_old(0.05, "DU", 0, vol=V2)
+    assert abs(ltratio_cdf_old(q, "DU", 0, vol=V2) - 0.05) < 1e-9
     # (the case strings with their start and detrending: SU the stationary start of the first regime, DG GLS detrending at
     # cbar = -13.5)
-    assert np.max(np.abs(ltratio_cdf([-3, -2], "SU", -5, vol=V2) - dist_cdf(T0, [-3, -2], -5, vol=V2, start="stationary"))) < 1e-15
-    assert np.max(np.abs(ltratio_cdf([-3, -2], "DG", -5, vol=V2) - dist_cdf(trend(1), [-3, -2], -5, vol=V2, gls=-13.5))) < 1e-15
-    assert abs(ltratio_cdf(1.645, "DU", 0, predictive_c0(0, -0.95), rho=-0.95) - 0.5788122) < 1e-7
+    assert np.max(np.abs(ltratio_cdf_old([-3, -2], "SU", -5, vol=V2) - dist_cdf_old(T0, [-3, -2], -5, vol=V2, start="stationary"))) < 1e-15
+    assert np.max(np.abs(ltratio_cdf_old([-3, -2], "DG", -5, vol=V2) - dist_cdf_old(trend(1), [-3, -2], -5, vol=V2, gls=-13.5))) < 1e-15
+    assert abs(ltratio_cdf_old(1.645, "DU", 0, predictive_c0(0, -0.95), rho=-0.95) - 0.5788122) < 1e-7
     # non-finite points, the shapes
-    assert list(dist_cdf(T0, [-math.inf, math.inf], -5, vol=V2)) == [0.0, 1.0]
+    assert list(dist_cdf_old(T0, [-math.inf, math.inf], -5, vol=V2)) == [0.0, 1.0]
     assert math.isnan(hegy_t3_cdf(T0, math.nan))
     assert isinstance(hegy_t3_quantile(T0, 0.05), float)
 

@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 
 from . import _general
-from ._ltratio import CASES_DOC, ERRORS_DOC, ROUTE_DOC, _classical, ltratio_cdf
+from ._ltratio import CASES_DOC, ERRORS_DOC, ROUTE_DOC, _classical, _ltratio_cdf_old
 from ._route import (AUTO, CLASSICAL, DESIGN_DOC, ENGINE_DOC, GENERAL, NO_METHOD, brittle, classical_ok, det_opts,
                      engine_of, route_tuple, route_x, spec_of, warn_lines)
 from ._route import dfl_engine as dfl_engine_code
@@ -162,7 +162,7 @@ def _coef_cdf(a, cas, c, c0, g0, method, verified):
         elif yk == -math.inf:
             F[k] = 0.0
         else:
-            F[k] = ltratio_cdf(0.0, cas, c, c0=c0 + yk, g0=g0, method=method, verified=verified, engine="classical")
+            F[k] = _ltratio_cdf_old(0.0, cas, c, c0=c0 + yk, g0=g0, method=method, verified=verified, engine="classical")
     return dfl_shape(F, a)
 
 

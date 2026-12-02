@@ -319,7 +319,7 @@ static void far_above_warn(const char *fn, const dfl_design *D, double c, const 
 }
 static int ext_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 static int ext_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
-int dfl_det_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o0, double *out, char *err, size_t errlen)
+int dfl_det_dist_old(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o0, double *out, char *err, size_t errlen)
 {
     dfl_det_opts od; const dfl_det_opts *o = opts_or_default(o0, &od);
     det_warn_clear();
@@ -456,7 +456,7 @@ static int line_quantile(dfl_prov *pv, double c0, double p, double x0, double to
     int rc = newton_safe(lineq_ff, &qc, p, x0, 1.0, tol, out, err, errlen);
     return qc.bad ? 2 : rc;
 }
-int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o0, double *q, char *err, size_t errlen)
+int dfl_det_quantile_old(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o0, double *q, char *err, size_t errlen)
 {
     dfl_det_opts od; const dfl_det_opts *o = opts_or_default(o0, &od);
     det_warn_clear();
@@ -617,7 +617,7 @@ static int ext_dist(int kind, const dfl_design *D, int n, const double *x, doubl
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
     if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
-    if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_dist(kind, D, n, x, c1, &o1, out, err, errlen); }
+    if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_dist_old(kind, D, n, x, c1, &o1, out, err, errlen); }
     int rc = vol_dist(kind, D, VM, n, x, o, out, err, errlen);
     det_vol_release(VM);
     return rc;
@@ -633,7 +633,7 @@ static int ext_quantile(const dfl_design *D, int n, const double *p, double c, d
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
     if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
-    if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_quantile(D, n, p, c1, x0, tol, &o1, q, err, errlen); }
+    if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_quantile_old(D, n, p, c1, x0, tol, &o1, q, err, errlen); }
     int rc = vol_quantile(D, VM, n, p, x0, tol, o, q, err, errlen);
     det_vol_release(VM);
     return rc;
@@ -1166,7 +1166,7 @@ int dfl_det_region(const dfl_design *D, int type, const double *par, double c, c
         if (!isfinite(par[0])) { det_warn_clear(); snprintf(err, errlen, "region_prob: the slope a of the line must be a finite real scalar"); return 1; }
         return dfl_det_lin(2, D, 1, &par[1], par[0], c, o1, out, err, errlen);
     }
-    if (type == 2) { dfl_det_opts o = *o1; o.c0 = par[1]; return dfl_det_dist(2, D, 1, &par[0], c, &o, out, err, errlen); }
+    if (type == 2) { dfl_det_opts o = *o1; o.c0 = par[1]; return dfl_det_dist_old(2, D, 1, &par[0], c, &o, out, err, errlen); }
     if (type == 3 || type == 4) { snprintf(err, errlen, "region_prob: the boundary type %s is not available by the contour integral (its kernels are in closed form for boundaries quadratic in sqrt(V) only)", type == 3 ? "wap" : "fun"); return 1; }
     snprintf(err, errlen, "region_prob: unknown boundary type %d", type);
     return 1;

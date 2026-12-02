@@ -4,9 +4,11 @@ import warnings
 
 import numpy as np
 import pytest
+from dflimit._ltratio import _ltratio_icdf_old as ltratio_icdf_old  # (the old functions)
 
 from dflimit import (adfmax_cdf, adfmax_pdf, ltratio_cdf, ltratio_icdf, ltratio_lincdf, ltratio_mom, ltratio_pdf, ltratio_region,
                      power_envelope)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old, _ltratio_pdf_old as ltratio_pdf_old  # (the old functions)
 from helpers import case_code, check_Ff, read_app_ref, read_ref
 
 SINGLE = read_ref("single_ref.txt")       # m c st x F f
@@ -23,7 +25,7 @@ def test_single_c0(r):
     """the line integral at c0 = 0 reproduces the Julia values"""
     m, c, st, x, F, f = r
     cas = case_code(m, st)
-    check_Ff(ltratio_cdf(x, cas, c, method="single"), ltratio_pdf(x, cas, c, method="single"),
+    check_Ff(ltratio_cdf_old(x, cas, c, method="single"), ltratio_pdf_old(x, cas, c, method="single"),
              F, f, 1e-11, 1e-9, 1e-11, f"{cas} c = {c:g} x = {x:g}")
 
 
@@ -32,7 +34,7 @@ def test_single_general(r):
     """the line integral with c0 != 0 reproduces the Julia values"""
     m, c, c0, st, x, F, f = r
     cas = case_code(m, st)
-    check_Ff(ltratio_cdf(x, cas, c, c0, method="single"), ltratio_pdf(x, cas, c, c0, method="single"),
+    check_Ff(ltratio_cdf_old(x, cas, c, c0, method="single"), ltratio_pdf_old(x, cas, c, c0, method="single"),
              F, f, 1e-11, 1e-9, 1e-11, f"{cas} c = {c:g} c0 = {c0:g} x = {x:g}")
 
 
@@ -42,7 +44,7 @@ def test_single_fixed_start(r):
     """the line integral with a fixed start reproduces the Julia values"""
     m, c, c0, g0, st, x, F, f = r
     cas = case_code(m, st)
-    check_Ff(ltratio_cdf(x, cas, c, c0, g0, method="single"), ltratio_pdf(x, cas, c, c0, g0, method="single"),
+    check_Ff(ltratio_cdf_old(x, cas, c, c0, g0, method="single"), ltratio_pdf_old(x, cas, c, c0, g0, method="single"),
              F, f, 1e-11, 1e-9, 1e-11, f"{cas} c = {c:g} c0 = {c0:g} g0 = {g0:g} x = {x:g}")
 
 
@@ -56,14 +58,14 @@ def test_conditional(r):
     # verified: the checked computation at the tolerances of the C engine's tests, without a warning
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Fc = ltratio_cdf(x, cas, c, c0, g0, method="double", verified=True)
-        fc = ltratio_pdf(x, cas, c, c0, g0, method="double", verified=True)
+        Fc = ltratio_cdf_old(x, cas, c, c0, g0, method="double", verified=True)
+        fc = ltratio_pdf_old(x, cas, c, c0, g0, method="double", verified=True)
     check_Ff(Fc, fc, F, f, 1e-10, 1e-8, 1e-10, lab)
     # the default, one evaluation: at the tolerance it meets, unless in a brittle regime (which it warns of)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        F1 = ltratio_cdf(x, cas, c, c0, g0, method="double")
-        f1 = ltratio_pdf(x, cas, c, c0, g0, method="double")
+        F1 = ltratio_cdf_old(x, cas, c, c0, g0, method="double")
+        f1 = ltratio_pdf_old(x, cas, c, c0, g0, method="double")
     if not w:
         check_Ff(F1, f1, F, f, 5e-7, 1e-6, 1e-5, lab + " (one evaluation)")
 
@@ -127,17 +129,17 @@ def test_contour_fixed_start(r):
     # verified: the stored values, without a warning; method "auto" takes the contour integral there
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Fc = ltratio_cdf(x, cas, c, c0, g0, method="contour", verified=True)
-        fc = ltratio_pdf(x, cas, c, c0, g0, method="contour", verified=True)
+        Fc = ltratio_cdf_old(x, cas, c, c0, g0, method="contour", verified=True)
+        fc = ltratio_pdf_old(x, cas, c, c0, g0, method="contour", verified=True)
         if Fc >= 1e-3 and fc >= 1e-3:
-            assert ltratio_cdf(x, cas, c, c0, g0, verified=True) == Fc
+            assert ltratio_cdf_old(x, cas, c, c0, g0, verified=True) == Fc
     check_Ff(Fc, fc, F, f, max(1e-12, eF), 1e-9, max(1e-12, ef), lab)
     # the default, one evaluation (with the warning of a brittle regime where it lies in one, c0 > 0 at c < -15)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        F1 = ltratio_cdf(x, cas, c, c0, g0, method="contour")
-        f1 = ltratio_pdf(x, cas, c, c0, g0, method="contour")
-        assert ltratio_cdf(x, cas, c, c0, g0) == F1
+        F1 = ltratio_cdf_old(x, cas, c, c0, g0, method="contour")
+        f1 = ltratio_pdf_old(x, cas, c, c0, g0, method="contour")
+        assert ltratio_cdf_old(x, cas, c, c0, g0) == F1
     check_Ff(F1, f1, F, f, 5e-9, 1e-8, 5e-9, lab + " (one evaluation)")
 
 
@@ -145,7 +147,7 @@ def test_contour_scope():
     """method "contour" outside a fixed start in cases DU, DT is an error"""
     for args in (("DK", -5, 0, 1), ("DU", -5, 0, 0), ("SU", -5, 0, 0)):
         with pytest.raises(ValueError, match="applies to a fixed start"):
-            ltratio_cdf(-2.0, args[0], args[1], args[2], args[3], method="contour")
+            ltratio_cdf_old(-2.0, args[0], args[1], args[2], args[3], method="contour")
 
 
 def _nwarn(fn):
@@ -157,24 +159,24 @@ def _nwarn(fn):
 
 def test_brittle_warnings():
     """the warnings of the brittle regimes fire where they should, once per call, and not elsewhere"""
-    assert _nwarn(lambda: ltratio_cdf(-3.0, "DU", -5, c0=2, method="double")) == 1
-    assert _nwarn(lambda: ltratio_cdf([-3.0, 1.0], "DK", 2, c0=-5, method="double")) == 1
-    assert _nwarn(lambda: ltratio_cdf(-5.0, "DU", -20, c0=2, g0=0.5)) == 1
-    assert _nwarn(lambda: ltratio_cdf(-2.0, "SK", -0.1, c0=1, method="double")) == 1
-    assert _nwarn(lambda: ltratio_icdf([0.05, 0.5], "DU", -20, c0=2, g0=0.5)) == 1
-    assert _nwarn(lambda: ltratio_cdf(-3.0, "DU", -5, c0=2)) == 0
-    assert _nwarn(lambda: ltratio_cdf(-2.0, "DU", -5)) == 0
-    assert _nwarn(lambda: ltratio_cdf(-2.0, "DU", -5, g0=1.5)) == 0
-    assert _nwarn(lambda: ltratio_cdf(-3.0, "DU", -5, c0=2, method="double", verified=True)) == 0
+    assert _nwarn(lambda: ltratio_cdf_old(-3.0, "DU", -5, c0=2, method="double")) == 1
+    assert _nwarn(lambda: ltratio_cdf_old([-3.0, 1.0], "DK", 2, c0=-5, method="double")) == 1
+    assert _nwarn(lambda: ltratio_cdf_old(-5.0, "DU", -20, c0=2, g0=0.5)) == 1
+    assert _nwarn(lambda: ltratio_cdf_old(-2.0, "SK", -0.1, c0=1, method="double")) == 1
+    assert _nwarn(lambda: ltratio_icdf_old([0.05, 0.5], "DU", -20, c0=2, g0=0.5)) == 1
+    assert _nwarn(lambda: ltratio_cdf_old(-3.0, "DU", -5, c0=2)) == 0
+    assert _nwarn(lambda: ltratio_cdf_old(-2.0, "DU", -5)) == 0
+    assert _nwarn(lambda: ltratio_cdf_old(-2.0, "DU", -5, g0=1.5)) == 0
+    assert _nwarn(lambda: ltratio_cdf_old(-3.0, "DU", -5, c0=2, method="double", verified=True)) == 0
     # (the failing contour integral gives 1.2e44 here: since the C engine of dflimit-matlab 9484fb7 the error of its final
     # check, in place of the value and the warning of the brittle regime, which the wrapper gives after a successful call)
     with pytest.raises(ValueError, match=r"outside \[0, 1\] by more than 1e-08"):
-        ltratio_cdf(-8.4, "DU", 2, c0=5, g0=1.5, method="contour")
+        ltratio_cdf_old(-8.4, "DU", 2, c0=5, g0=1.5, method="contour")
     # case DU with a fixed start, c0 > 3 at c > 1.5: the contour integral fails there, "auto" takes the conditional integral
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Fa = ltratio_cdf(-8.4075, "DU", 2, c0=5, g0=1.5)
-    assert abs(Fa - ltratio_cdf(-8.4075, "DU", 2, c0=5, g0=1.5, method="double", verified=True)) < 1e-9
+        Fa = ltratio_cdf_old(-8.4075, "DU", 2, c0=5, g0=1.5)
+    assert abs(Fa - ltratio_cdf_old(-8.4075, "DU", 2, c0=5, g0=1.5, method="double", verified=True)) < 1e-9
 
 
 def test_verified_reproduces():
@@ -184,6 +186,6 @@ def test_verified_reproduces():
           ("SU", -5, -5, 0, -1, 0.44272919976045844, 0.4264723317698583),
           ("DU", -5, 0, 0, -4.5, 0.0005234905959262681, 0.0022074999304135296)]
     for cas, c, c0, g0, x, F, f in vr:
-        assert abs(ltratio_cdf(x, cas, c, c0, g0, verified=True) - F) < 1e-12
-        assert abs(ltratio_pdf(x, cas, c, c0, g0, verified=True) - f) < 1e-12
-        assert abs(ltratio_cdf(x, cas, c, c0, g0) - F) < 1e-9
+        assert abs(ltratio_cdf_old(x, cas, c, c0, g0, verified=True) - F) < 1e-12
+        assert abs(ltratio_pdf_old(x, cas, c, c0, g0, verified=True) - f) < 1e-12
+        assert abs(ltratio_cdf_old(x, cas, c, c0, g0) - F) < 1e-9

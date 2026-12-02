@@ -15,6 +15,8 @@ from dflimit import (Design, adfmax_cdf, adfmax_icdf, adfmax_pdf, adfmax_quantil
                      dist_pdf, dist_quantile, fdesign, lin_cdf, lin_pdf, lm_cdf, lm_power, lm_quantile, ltratio_cdf, ltratio_icdf, ltratio_lincdf,
                      ltratio_mom, ltratio_pdf, ltratio_region, ltrend, msb_cdf, perron, power_envelope, pt_cdf,
                      pt_envelope, pt_quantile, trend, v_cdf, v_pdf, coef_cdf_gp, coef_quantile, lin_quantile)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old, _ltratio_icdf_old as ltratio_icdf_old, _ltratio_pdf_old as ltratio_pdf_old  # (the old functions)
+from dflimit._general import _dist_cdf_old as dist_cdf_old, _dist_pdf_old as dist_pdf_old, _dist_quantile_old as dist_quantile_old  # (the old functions)
 from helpers import det_check, det_designs, det_label, det_lines, det_route, det_value
 
 DESIGNS = det_designs()
@@ -211,16 +213,16 @@ def test_case_strings_classical_and_default():
     for cas, D, c, c0, g0 in (("DU", trend(0), -5.0, 0.0, 0.0), ("DK", trend(-1), 2.0, 2.0, 0.0),
                               ("DT", trend(1), -5.0, -3.0, 0.0), ("SU", trend(0), -10.0, 0.0, 0.0),
                               ("DU", trend(0), -5.0, 0.0, 1.0)):
-        F = ltratio_cdf(x, cas, c, c0, g0, engine="classical")
+        F = ltratio_cdf_old(x, cas, c, c0, g0, engine="classical")
         start = "stationary" if cas[0] == "S" else None
-        same(F, ltratio_cdf(x, D, c, c0, g0, engine="classical", start=start))
+        same(F, ltratio_cdf_old(x, D, c, c0, g0, engine="classical", start=start))
         model, stat = "KUT".index(cas[1]) + 1, int(cas[0] == "S")
-        Fr = np.frombuffer(_engine.route(1, (None, model, 2 if stat else int(g0 != 0), g0, math.nan), x.tobytes(), c, c0, 1,
+        Fr = np.frombuffer(_engine.route(9, (None, model, 2 if stat else int(g0 != 0), g0, math.nan), x.tobytes(), c, c0, 1,
                                          0, 0, 0.0)[0])
         same(Fr, F)
         close(ltratio_cdf(x, cas, c, c0, g0), F)
-        same(ltratio_cdf(x, cas, c, c0, g0), ltratio_cdf(x, cas, c, c0, g0, engine="auto"))
-    pairs = [(lambda e: ltratio_icdf([0.05, 0.5], "DT", engine=e), lambda: ltratio_icdf([0.05, 0.5], trend(1), engine="classical")),
+        same(ltratio_cdf_old(x, cas, c, c0, g0), ltratio_cdf_old(x, cas, c, c0, g0, engine="auto"))
+    pairs = [(lambda e: ltratio_icdf_old([0.05, 0.5], "DT", engine=e), lambda: ltratio_icdf_old([0.05, 0.5], trend(1), engine="classical")),
              (lambda e: ltratio_mom(3, "DU", -5, engine=e), lambda: ltratio_mom(3, trend(0), -5, engine="classical")),
              (lambda e: coef_cdf(-14.0, "DU", engine=e), lambda: coef_cdf(-14.0, trend(0), engine="classical")),
              (lambda e: adfmax_cdf(-2.5, "DU", engine=e), lambda: adfmax_cdf(-2.5, trend(0), engine="classical")),
@@ -240,18 +242,18 @@ def test_the_engines_agree():
     values of its case string"""
     x = [-3.0, -1.5]
     for eng in ("auto", "classical", "general"):
-        np.testing.assert_allclose(ltratio_cdf(x, "DT", -5, engine=eng), ltratio_cdf(x, "DT", -5), atol=1e-9)
-        np.testing.assert_allclose(ltratio_pdf(x, trend(1), -5, engine=eng), ltratio_pdf(x, "DT", -5), atol=1e-9)
-    same(ltratio_cdf(x, trend(1), -5), ltratio_cdf(x, "DT", -5, engine="auto"))
-    np.testing.assert_allclose(ltratio_cdf(x, trend(0), -10, start="stationary", engine="general"),
-                               ltratio_cdf(x, "SU", -10), atol=1e-9)
-    np.testing.assert_allclose(ltratio_cdf(x, trend(1), -5, gls=-13.5, engine="general"), ltratio_cdf(x, "DG", -5),
+        np.testing.assert_allclose(ltratio_cdf_old(x, "DT", -5, engine=eng), ltratio_cdf_old(x, "DT", -5), atol=1e-9)
+        np.testing.assert_allclose(ltratio_pdf_old(x, trend(1), -5, engine=eng), ltratio_pdf_old(x, "DT", -5), atol=1e-9)
+    same(ltratio_cdf_old(x, trend(1), -5), ltratio_cdf_old(x, "DT", -5, engine="auto"))
+    np.testing.assert_allclose(ltratio_cdf_old(x, trend(0), -10, start="stationary", engine="general"),
+                               ltratio_cdf_old(x, "SU", -10), atol=1e-9)
+    np.testing.assert_allclose(ltratio_cdf_old(x, trend(1), -5, gls=-13.5, engine="general"), ltratio_cdf_old(x, "DG", -5),
                                atol=1e-9)
-    np.testing.assert_allclose(ltratio_cdf(x, trend(0), -5, g0=1.0, engine="general"), ltratio_cdf(x, "DU", -5, g0=1.0),
+    np.testing.assert_allclose(ltratio_cdf_old(x, trend(0), -5, g0=1.0, engine="general"), ltratio_cdf_old(x, "DU", -5, g0=1.0),
                                atol=1e-9)
     assert coef_icdf(0.05, trend(0), engine="general") == pytest.approx(coef_icdf(0.05, "DU"), abs=1e-7)
     assert ltratio_region({"type": "parabola", "x": -1.94}, trend(-1), engine="general") == pytest.approx(
-        ltratio_cdf(-1.94, "DK"), abs=1e-9)
+        ltratio_cdf_old(-1.94, "DK"), abs=1e-9)
     # engine "auto": the parabola as the C router takes it (the general engine at c0 = 0 for -20 <= c <= 0, the classical
     # engine elsewhere and with v0); the line by the classical engine
     par = {"type": "parabola", "x": -1.94}
@@ -269,34 +271,34 @@ def test_a_design_beyond_the_cases():
     """a design beyond the classical cases has the general engine (engine None or "auto"), the same as dist_cdf"""
     D = perron("A", 0.5)
     x = np.array([-4.5, -3.5])
-    F = dist_cdf(D, x, -5)
-    same(ltratio_cdf(x, D, -5), F)
-    same(ltratio_cdf(x, D, -5, engine="general"), F)
-    np.testing.assert_allclose(ltratio_cdf(ltratio_icdf([0.05, 0.1], D, -5), D, -5), [0.05, 0.1], atol=1e-9)
-    r = ltratio_icdf(0.05, D, info=True)
+    F = dist_cdf_old(D, x, -5)
+    same(ltratio_cdf_old(x, D, -5), F)
+    same(ltratio_cdf_old(x, D, -5, engine="general"), F)
+    np.testing.assert_allclose(ltratio_cdf_old(ltratio_icdf_old([0.05, 0.1], D, -5), D, -5), [0.05, 0.1], atol=1e-9)
+    r = ltratio_icdf_old(0.05, D, info=True)
     assert set(r) == {"q", "F"} and r.F == pytest.approx(0.05, abs=1e-9)
     m = ltratio_mom(2, D, info=True)
     np.testing.assert_allclose(m.m, dist_moments(D, p=2), rtol=1e-12)
     assert np.all(np.isnan(m.err))
-    assert ltratio_cdf(-2.0, trend(1), -200.0) == pytest.approx(dist_cdf(trend(1), -2.0, -200.0), abs=1e-9)
+    assert ltratio_cdf_old(-2.0, trend(1), -200.0) == pytest.approx(dist_cdf_old(trend(1), -2.0, -200.0), abs=1e-9)
 
 
 def test_router_errors():
     D = perron("C", 0.3)
     cases = [
-        (lambda: ltratio_cdf(0, "DU", engine="fast"), ValueError, "engine must be"),
-        (lambda: ltratio_cdf(0, "DU", engine=1), TypeError, "engine must be"),
-        (lambda: ltratio_cdf(0, D, engine="classical"), ValueError, "the classical engine has the cases"),
-        (lambda: ltratio_cdf(0, D, method="double"), ValueError, "names a representation"),
-        (lambda: ltratio_cdf(0, "DU", method="double", engine="general"), ValueError, "names a representation"),
-        (lambda: ltratio_cdf(0, "DU", start="stationary"), ValueError, "start applies to a design"),
-        (lambda: ltratio_cdf(0, "DU", gls=-7), ValueError, "gls applies to a design"),
-        (lambda: ltratio_cdf(0, D, g0=1, start="zero"), ValueError, "excludes a fixed start"),
-        (lambda: ltratio_cdf(0, D, g0=1, start="stationary"), ValueError, "exclude each other"),
-        (lambda: ltratio_cdf(0, "DU", -600, engine="auto"), ValueError, "at least -550"),
-        (lambda: ltratio_icdf(0.05, D, verified=True), ValueError, "classical engine's"),
-        (lambda: ltratio_icdf(1.5, D), ValueError, r"\(0, 1\)"),
-        (lambda: ltratio_icdf(1.5, "DT", 3, engine="auto"), ValueError, r"\(0, 1\)"),
+        (lambda: ltratio_cdf_old(0, "DU", engine="fast"), ValueError, "engine must be"),
+        (lambda: ltratio_cdf_old(0, "DU", engine=1), TypeError, "engine must be"),
+        (lambda: ltratio_cdf_old(0, D, engine="classical"), ValueError, "the classical engine has the cases"),
+        (lambda: ltratio_cdf_old(0, D, method="double"), ValueError, "names a representation"),
+        (lambda: ltratio_cdf_old(0, "DU", method="double", engine="general"), ValueError, "names a representation"),
+        (lambda: ltratio_cdf_old(0, "DU", start="stationary"), ValueError, "start applies to a design"),
+        (lambda: ltratio_cdf_old(0, "DU", gls=-7), ValueError, "gls applies to a design"),
+        (lambda: ltratio_cdf_old(0, D, g0=1, start="zero"), ValueError, "excludes a fixed start"),
+        (lambda: ltratio_cdf_old(0, D, g0=1, start="stationary"), ValueError, "exclude each other"),
+        (lambda: ltratio_cdf_old(0, "DU", -600, engine="auto"), ValueError, "at least -550"),
+        (lambda: ltratio_icdf_old(0.05, D, verified=True), ValueError, "classical engine's"),
+        (lambda: ltratio_icdf_old(1.5, D), ValueError, r"\(0, 1\)"),
+        (lambda: ltratio_icdf_old(1.5, "DT", 3, engine="auto"), ValueError, r"\(0, 1\)"),
         (lambda: ltratio_mom(2, "DG", engine="classical"), ValueError, "not available"),
         (lambda: coef_icdf(0.05, D, method="single"), ValueError, "names a representation"),
         (lambda: adfmax_cdf(-2, "DK", engine="auto"), ValueError, "the case must be one of DU, DT, SU, ST"),
@@ -343,31 +345,31 @@ def test_warnings_of_the_engine():
     import os
     x = [-3.5, -2.5, -1.8, -1.0, 0.3]
     with pytest.warns(RuntimeWarning, match="vertical line") as rec:
-        dist_cdf(trend(1), x, -5, gls=-2)
+        dist_cdf_old(trend(1), x, -5, gls=-2)
     assert len(rec) == 1 and os.path.basename(rec[0].filename) == os.path.basename(__file__)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        ltratio_cdf(x, "DU", -5, engine="classical")         # (the classical branch of the router after a warning)
-        ltratio_cdf(x, "DU", -5, engine="auto")
+        ltratio_cdf_old(x, "DU", -5, engine="classical")         # (the classical branch of the router after a warning)
+        ltratio_cdf_old(x, "DU", -5, engine="auto")
         design_from_matrix(trend(1).regmat(100))
-        dist_cdf(trend(1), x, 0)
+        dist_cdf_old(trend(1), x, 0)
     with pytest.warns(RuntimeWarning, match="vertical line"):
-        ltratio_cdf(x, trend(1), -5, gls=-2)                 # (through the router)
+        ltratio_cdf_old(x, trend(1), -5, gls=-2)                 # (through the router)
     with pytest.raises(ValueError):
-        ltratio_icdf([0.05, 1.5], "DT", 3, engine="auto")
+        ltratio_icdf_old([0.05, 1.5], "DT", 3, engine="auto")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        dist_cdf(trend(1), x, 0)
+        dist_cdf_old(trend(1), x, 0)
 
 
 def test_brittle_regimes_of_the_classical_engine():
     """where the router takes the classical engine in a regime in which its one evaluation is brittle, the warning of
     the classical engine is given (and not where the general engine computes)"""
     with pytest.warns(RuntimeWarning, match="c0 > 0 far from the unit root"):
-        Fc = ltratio_cdf(-2.0, "DU", -20, c0=1, g0=0.5, engine="auto")
+        Fc = ltratio_cdf_old(-2.0, "DU", -20, c0=1, g0=0.5, engine="auto")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        F = ltratio_cdf(-2.0, "DU", -20, c0=1, g0=0.5, engine="general")
+        F = ltratio_cdf_old(-2.0, "DU", -20, c0=1, g0=0.5, engine="general")
     assert F == pytest.approx(Fc, abs=1e-9)
 
 
@@ -441,15 +443,15 @@ def test_the_rules_of_one_evaluation():
     router's cell of case DK with c0 < 0 there"""
     D = trend(1)
     x = [-3.5, -2.3, -0.7, 0.4]
-    assert np.max(np.abs(dist_cdf(D, x, -5, c0=2) - dist_cdf(D, x, -5, c0=2, rule="present"))) < 1e-9
-    assert np.max(np.abs(dist_pdf(D, x, -5, c0=2) - dist_pdf(D, x, -5, c0=2, rule="present"))) < 1e-8
-    assert abs(dist_quantile(D, 0.05, -5, c0=2) - dist_quantile(D, 0.05, -5, c0=2, rule="present")) < 1e-8
+    assert np.max(np.abs(dist_cdf(D, x, -5, c0=2) - dist_cdf_old(D, x, -5, c0=2, rule="present"))) < 1e-9
+    assert np.max(np.abs(dist_pdf(D, x, -5, c0=2) - dist_pdf_old(D, x, -5, c0=2, rule="present"))) < 1e-8
+    assert abs(dist_quantile(D, 0.05, -5, c0=2) - dist_quantile_old(D, 0.05, -5, c0=2, rule="present")) < 1e-8
     assert np.max(np.abs(dist_cdf(trend(-1), [9.732, 12, 20], 0, start="fixed", gamma0=1) - 1)) < 1e-10
     assert ltratio_cdf(45.11, "DK", 0.5, c0=-10, g0=1) == pytest.approx(0.99981515720, abs=1e-10)
     with pytest.raises(ValueError, match="rule must be"):
-        dist_cdf(D, 0, rule="finest")
+        dist_cdf_old(D, 0, rule="finest")
     with pytest.raises(TypeError, match="rule must be"):
-        dist_quantile(D, 0.05, rule=1)
+        dist_quantile_old(D, 0.05, rule=1)
 
 
 def test_the_law_of_v_off_its_support():
@@ -525,25 +527,25 @@ def test_line_integral_method():
     import dflimit as d
     D = d.trend(2)
     x = np.array([-4.0, -3.2, -2.5, -1.8])
-    Fl = d.dist_cdf(D, x, -5, method="line")
-    Fp = d.dist_cdf(D, x, -5, method="paths")
+    Fl = dist_cdf_old(D, x, -5, method="line")
+    Fp = dist_cdf_old(D, x, -5, method="paths")
     assert np.max(np.abs(Fl - Fp)) < 1e-10
-    assert np.array_equal(d.dist_cdf(D, x, -5), Fl)                       # auto: the line integral at c0 = 0, c >= -20
-    assert np.array_equal(d.dist_cdf(D, x, -50), d.dist_cdf(D, x, -50, method="paths"))
-    assert np.array_equal(d.dist_pdf(D, x, -5, c0=-3), d.dist_pdf(D, x, -5, c0=-3, method="paths"))
-    assert abs(d.dist_quantile(D, 0.05, -5, method="line") - d.dist_quantile(D, 0.05, -5, method="paths")) < 1e-9
+    assert np.array_equal(dist_cdf_old(D, x, -5), Fl)                       # auto: the line integral at c0 = 0, c >= -20
+    assert np.array_equal(dist_cdf_old(D, x, -50), dist_cdf_old(D, x, -50, method="paths"))
+    assert np.array_equal(dist_pdf_old(D, x, -5, c0=-3), dist_pdf_old(D, x, -5, c0=-3, method="paths"))
+    assert abs(dist_quantile_old(D, 0.05, -5, method="line") - dist_quantile_old(D, 0.05, -5, method="paths")) < 1e-9
     with pytest.raises(ValueError, match="GLS detrending is not covered"):
-        d.dist_cdf(D, x, -5, gls=-13.5, method="line")
+        dist_cdf_old(D, x, -5, gls=-13.5, method="line")
     with pytest.raises(ValueError, match="a jump"):
-        d.dist_cdf(d.perron("A", 0.5), x, 0, method="line")
+        dist_cdf_old(d.perron("A", 0.5), x, 0, method="line")
     with pytest.raises(ValueError, match="method must be"):
-        d.dist_cdf(D, x, -5, method="single")
-    assert np.array_equal(d.ltratio_cdf(x, D, -5, method="paths"), Fp)
-    assert np.array_equal(d.ltratio_cdf(x, D, -5, method="line"), Fl)
-    assert np.array_equal(d.ltratio_cdf(x, d.trend(0), -5, method="paths"), d.dist_cdf(d.trend(0), x, -5, method="paths"))
-    assert np.array_equal(d.ltratio_cdf(x, d.trend(0), -5, method="line"), d.ltratio_cdf(x, "DU", -5, method="single"))
+        dist_cdf_old(D, x, -5, method="single")
+    assert np.array_equal(ltratio_cdf_old(x, D, -5, method="paths"), Fp)
+    assert np.array_equal(ltratio_cdf_old(x, D, -5, method="line"), Fl)
+    assert np.array_equal(ltratio_cdf_old(x, d.trend(0), -5, method="paths"), dist_cdf_old(d.trend(0), x, -5, method="paths"))
+    assert np.array_equal(ltratio_cdf_old(x, d.trend(0), -5, method="line"), ltratio_cdf_old(x, "DU", -5, method="single"))
     with pytest.raises(ValueError):
-        d.ltratio_cdf(x, "DU", -5, method="paths")
+        ltratio_cdf_old(x, "DU", -5, method="paths")
 
 
 def test_above_the_unit_root():
@@ -561,7 +563,7 @@ def test_above_the_unit_root():
     with pytest.raises(ValueError, match="up to c = 16"):
         coef_cdf(17, trend(0), 17, engine="general")
     with pytest.raises(ValueError, match=r"the t-ratio \(dist_cdf\) at c = 18"):
-        dist_cdf(perron("A", 0.5), 0, 18, c0=2)
+        dist_cdf_old(perron("A", 0.5), 0, 18, c0=2)
     with pytest.raises(ValueError, match="up to c = 20"):
         dist_moments(trend(-1), 21)
     # (the default up to c = 20 is the moments from jets of Bao and Kan; method="engine" the classical engine here)

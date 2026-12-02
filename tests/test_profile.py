@@ -11,6 +11,8 @@ import os
 
 import numpy as np
 import pytest
+from dflimit._general import _dist_cdf_old as dist_cdf_old, _dist_pdf_old as dist_pdf_old  # (the old functions)
+from dflimit._general import _dist_quantile_old as dist_quantile_old  # (the old functions)
 
 import dflimit
 from dflimit import (VolPath, detrend_first, dist_cdf, dist_pdf, dist_quantile, perron, trend, variance_profile,
@@ -80,10 +82,10 @@ def test_regimes(w):
     r = [float(v) for v in w[j + 3:]]
     if w[0] == "sval":
         nx = int(r[1]); x = np.array(r[2:2 + nx]); ref = np.array(r[3 + nx:3 + 2 * nx]); tol = r[-1]
-        f = dist_cdf if w[1] == "cdf" else dist_pdf
+        f = dist_cdf_old if w[1] == "cdf" else dist_pdf_old
         got = f(D, x, c, c0=r[0], **kw)
     else:
-        got = dist_quantile(D, r[1], c, c0=r[0], x0=r[2], tol=1e-10, **kw); ref = r[3]; tol = r[4]
+        got = dist_quantile_old(D, r[1], c, c0=r[0], x0=r[2], tol=1e-10, **kw); ref = r[3]; tol = r[4]
     assert np.max(np.abs(np.asarray(got) - ref)) < tol
 
 

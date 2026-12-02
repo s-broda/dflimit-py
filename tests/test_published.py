@@ -3,6 +3,7 @@ import numpy as np
 
 from dflimit import (adfmax_cdf, adfmax_icdf, ltratio_cdf, ltratio_icdf, ltratio_lincdf, ltratio_mom, ltratio_region,
                      power_envelope)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old, _ltratio_icdf_old as ltratio_icdf_old  # (the old functions)
 from helpers import expect_equal
 
 
@@ -24,7 +25,7 @@ def test_power_is_the_cdf_at_the_critical_value():
 
 def test_quantiles_invert_the_cdf():
     # (the convergence flags of the classical search, engine="classical"; the router's search, the default, reports F)
-    r = ltratio_icdf([0.1, 0.9], "ST", -10, info=True, engine="classical")
+    r = ltratio_icdf_old([0.1, 0.9], "ST", -10, info=True, engine="classical")
     assert np.all(r["conv"])
     expect_equal(r["F"], [0.1, 0.9], 1e-9)
     r = ltratio_icdf([0.1, 0.9], "ST", -10, info=True)
@@ -35,7 +36,7 @@ def test_quantiles_invert_the_cdf():
 
 def test_the_two_representations_agree():
     x = [-3, -1.5, 0.5]
-    expect_equal(ltratio_cdf(x, "DU", -2, method="line"), ltratio_cdf(x, "DU", -2, method="conditional"), 1e-10)
+    expect_equal(ltratio_cdf_old(x, "DU", -2, method="line"), ltratio_cdf_old(x, "DU", -2, method="conditional"), 1e-10)
     expect_equal(ltratio_cdf(-1, "DK", 2, c0=2), ltratio_region({"type": "parabola", "x": -1, "c0": 2}, "DK", 2),
                  1e-10)
     # the line of the point-optimal test by the conditional integral and by the inversion of U - aV

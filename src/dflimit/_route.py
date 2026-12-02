@@ -154,6 +154,22 @@ def classical_ok(S, c, c0, me=0):
     return method_ok(S.model, S.g0, S.stat, me)
 
 
+def removed_args(fn, rho, kw, engine=True):
+    """The keywords ``**kw`` of the t-ratio's functions (the formula along parabolas): with ``rho != 1`` the method and
+    the engine of the old engines (returned), otherwise a ValueError that says they were removed; any other keyword a
+    TypeError."""
+    ok = ("method", "engine") if engine else ("method",)
+    for k in kw:
+        if k not in ok:
+            raise TypeError(f"{fn}() got an unexpected keyword argument '{k}'")
+    if dfl_num(rho, "rho") == 1:
+        for k in ok:
+            if k in kw:
+                raise ValueError(f"{fn}: the keyword {k} was removed: the t-ratio's distribution has one method, the formula "
+                                 "along parabolas")
+    return kw.get("method", "auto"), kw.get("engine", "auto")
+
+
 def engine_of(S, engine):
     """The engine code of a call (engine="auto": "auto", for a case string as for a design)."""
     e = dfl_engine(engine)

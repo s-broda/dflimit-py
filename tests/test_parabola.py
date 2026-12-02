@@ -1,0 +1,170 @@
+"""The t-ratio's distribution functions on the formula along parabolas (the C engine's dfl_par.c, a port of src/DFPar.jl
+of DFLimit.jl): the reference values of the Julia branch (ref/par_ref.txt, a subset of c/test/par_ref.txt of
+dflimit-matlab), the refusals above c = 12 and of a fixed start above c = 3, the removed keywords, verified=True, a vector c, the point x*, a vector of
+points against the scalar calls, and the cache of laws (test/parabola.jl of DFLimit.jl)."""
+import math
+import os
+import warnings
+
+import numpy as np
+import pytest
+
+from dflimit import (detrend_first, dist_cdf, dist_pdf, dist_quantile, empty_caches, ltratio_cdf, ltratio_icdf, ltratio_pdf,
+                     perron, trend, volpath)
+from dflimit._general import _dist_cdf_old as dist_cdf_old, _dist_pdf_old as dist_pdf_old  # (the old functions)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old  # (the old functions)
+
+REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ref", "par_ref.txt")
+STARTS = ("zero", "fixed", "stationary")
+
+
+def _design(tok):
+    if tok.startswith("first:"):
+        return detrend_first(_design(tok[6:]))
+    if tok.startswith("trend:"):
+        return trend(int(tok[6:]))
+    p = tok.split(":")
+    lam = [float(v) for v in p[2:]]
+    return perron(p[0][6], lam[0] if len(lam) == 1 else lam)
+
+
+def _cases():
+    cases, vals = {}, {}
+    with open(REF) as f:
+        for line in f:
+            if line.startswith("#"):
+                continue
+            s = line.split()
+            if s[0] == "K":
+                cases[s[1]] = dict(K=True, cas=s[2], c=float(s[3]), c0=float(s[4]), g0=float(s[5]))
+            elif s[0] == "C":
+                r = dict(K=False, D=_design(s[2]), c=float(s[3]), c0=float(s[4]), start=STARTS[int(s[5])], gamma0=float(s[6]),
+                         gls=None if s[7] == "NaN" else float(s[7]), vol=None)
+                nreg = int(s[8])
+                if nreg > 0:
+                    v = [float(t) for t in s[9:]]
+                    br, om = v[:nreg - 1], v[nreg - 1:2 * nreg - 1]
+                    r["vol"] = volpath(br, om)
+                    if v[2 * nreg - 1] == 1:
+                        r["c"] = v[2 * nreg:3 * nreg]
+                cases[s[1]] = r
+            elif s[0] in ("F", "f", "Q"):
+                vals.setdefault((s[1], s[0]), []).append((float(s[2]), float(s[3])))
+    return cases, vals
+
+
+def _eval(r, kind, x):
+    if r["K"]:
+        f = {"F": ltratio_cdf, "f": ltratio_pdf, "Q": ltratio_icdf}[kind]
+        return f(x, r["cas"], r["c"], r["c0"], r["g0"])
+    kw = dict(c0=r["c0"], start=r["start"], gamma0=r["gamma0"], gls=r["gls"], vol=r["vol"])
+    if kind == "Q":
+        return dist_quantile(r["D"], x, r["c"], **kw)
+    return (dist_cdf if kind == "F" else dist_pdf)(r["D"], x, r["c"], **kw)
+
+
+def test_reference_values_of_dflimit_jl():
+    cases, vals = _cases()
+    worst = {"F": 0.0, "f": 0.0, "Q": 0.0}
+    bad = []
+    for (cid, kind), xv in vals.items():
+        r = cases[cid]
+        x = np.array([a for a, _ in xv]); v = np.array([b for _, b in xv])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = np.atleast_1d(_eval(r, kind, x))
+        inf = np.isinf(v) | np.isinf(out)
+        with np.errstate(invalid="ignore"):
+            d = np.where(inf, np.where(v == out, 0.0, np.inf), np.abs(out - v) / (1.0 if kind == "F" else np.maximum(1.0, np.abs(np.where(inf, 0, v)))))
+        tol = np.full(d.shape, 1e-9 if kind == "Q" else 1e-10)
+        # (the density in the gap |x| < 0.1 of a fixed start with |c gamma0| >= 25: noise of order 1e-8 in both engines)
+        if kind == "f" and not r["K"] and r["start"] == "fixed" and abs(np.ravel(r["c"])[0] * r["gamma0"]) >= 25:
+            tol[np.abs(x) < 0.1] = 1e-9
+        if np.any(tol < 1e-9):
+            worst[kind] = max(worst[kind], float(np.max(d[tol < 1e-9])))
+        for k in np.nonzero(~(d <= tol))[0]:
+            bad.append((cid, kind, x[k], d[k]))
+    assert not bad, bad[:10]
+    assert worst["F"] < 1e-10
+
+
+def test_refusal_above_12_and_the_removed_keywords():
+    msg = "the distribution is computed for c <= 12"
+    for f in (lambda: dist_cdf(trend(0), -2, 12.5), lambda: dist_pdf(trend(1), 0, 13, c0=13), lambda: dist_quantile(trend(-1), 0.5, 20),
+              lambda: ltratio_cdf(0, "DK", 16), lambda: ltratio_pdf(0, perron("C", 0.5), 14), lambda: ltratio_icdf(0.05, "DU", 30),
+              lambda: dist_cdf(trend(0), -2, [0, 13], vol=volpath([0.5], [1, 2]))):
+        with pytest.raises(ValueError, match=msg):
+            f()
+    assert math.isfinite(ltratio_cdf(0.5, "DK", 12, c0=12))
+    for k, v in (("method", "single"), ("engine", "classical")):
+        for f in (lambda: ltratio_cdf(-2, "DU", -5, **{k: v}), lambda: ltratio_icdf(0.05, "DU", **{k: v}),
+                  lambda: ltratio_pdf(-2, trend(2), -5, **{k: v})):
+            with pytest.raises(ValueError, match=f"the keyword {k} was removed"):
+                f()
+    with pytest.raises(ValueError, match="the keyword method was removed"):
+        dist_cdf(trend(0), -2, -5, method="paths")
+    with pytest.raises(TypeError, match="engine"):
+        dist_cdf(trend(0), -2, -5, engine="general")
+    with pytest.raises(ValueError, match="verified = 1 only"):
+        dist_cdf(trend(0), -2, -5, rule="present")
+    # (a normal component: the old engines with their method)
+    x = np.array([-2.0, 0.5])
+    assert np.array_equal(ltratio_cdf(x, "DU", -5, rho=0.5, method="mixture"), ltratio_cdf_old(x, "DU", -5, rho=0.5, method="mixture"))
+
+
+def test_fixed_start_above_3_is_refused():
+    msg = "with a fixed start the distribution is computed for c <= 3"
+    for f in (lambda: dist_cdf(trend(0), -2, 3.5, start="fixed", gamma0=0.5), lambda: dist_pdf(trend(1), 0, 9, start="fixed", gamma0=-1),
+              lambda: dist_quantile(trend(-1), 0.5, 4, start="fixed", gamma0=2), lambda: ltratio_cdf(0, "DK", 5, g0=1),
+              lambda: ltratio_pdf(0, perron("C", 0.5), 6, g0=0.3), lambda: ltratio_icdf(0.05, "DT", 3.01, g0=1.5),
+              lambda: dist_cdf(trend(0), -2, [-2, 4], start="fixed", gamma0=1, vol=volpath([0.5], [1, 2]))):
+        with pytest.raises(ValueError, match=msg):
+            f()
+    assert math.isfinite(ltratio_cdf(0.5, "DU", 3, g0=1.5))
+    x = np.array([-2.0, 0.5])
+    assert np.array_equal(dist_cdf(trend(0), x, 9, start="fixed", gamma0=0), dist_cdf(trend(0), x, 9))
+    # (the old functions keep their range; the old engine's own warning that it may be off by 1e-5 there is expected)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        assert math.isfinite(dist_cdf_old(trend(0), -2, 5, start="fixed", gamma0=1))
+
+
+def test_verified():
+    x = np.array([-3.0, -2.0, -1.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        F = ltratio_cdf(x, "DU", -5, verified=True)
+        G = dist_cdf(perron("C", 0.5), x, -5, verified=True)
+        q = dist_quantile(trend(1), 0.05, -5, verified=True)
+        q2 = ltratio_icdf(0.05, "DT", -5, verified=True)
+    assert np.array_equal(F, ltratio_cdf(x, "DU", -5))
+    assert np.max(np.abs(F - ltratio_cdf_old(x, "DU", -5, verified=True, engine="classical"))) < 1e-9
+    assert np.array_equal(G, dist_cdf(perron("C", 0.5), x, -5))
+    assert abs(dist_cdf_old(trend(1), q, -5) - 0.05) < 1e-9 and q2 == q
+    with pytest.raises(ValueError, match="no second evaluation"):
+        ltratio_cdf(-2, "DK", 0, g0=2.5, verified=True)
+    assert math.isfinite(ltratio_cdf(-2, "DK", 0, g0=2.5))
+
+
+def test_vector_c_xstar_threads_and_cache():
+    V = volpath([0.3, 0.7], [1, 2, 0.5]); cv = [-5.0, 0.0, -20.0]; xs = np.array([-4.0, -2.5, -1.0, 0.5])
+    for D in (trend(0), trend(1), perron("C", 0.5)):
+        assert np.max(np.abs(dist_cdf(D, xs, cv, vol=V) - dist_cdf_old(D, xs, cv, vol=V))) < 1e-10
+        assert np.max(np.abs(dist_pdf(D, xs, cv, vol=V) - dist_pdf_old(D, xs, cv, vol=V))) < 1e-9
+    assert np.array_equal(ltratio_cdf(xs, "DU", cv, vol=V), dist_cdf(trend(0), xs, cv, vol=V))
+    xx = np.array([-2 * (1 - 1e-3), -2.0, -2 * (1 + 1e-3), -4.0, -1.0, -0.05])
+    F = dist_cdf(trend(-1), xx, 0, c0=2); f = dist_pdf(trend(-1), xx, 0, c0=2)
+    Fc = np.array([ltratio_cdf_old(x, "DK", 0, c0=2, engine="classical") for x in xx])
+    assert np.max(np.abs(F - Fc)) < 1e-10
+    assert f[1] == math.inf and np.all(np.isfinite(np.delete(f, 1)))
+    assert ltratio_pdf(-2 * math.sqrt(2), "DK", 0, c0=2, g0=1) == math.inf
+    x200 = np.linspace(-4, 1, 200)
+    for D, c, c0, st in ((trend(0), -5, 0, None), (trend(-1), 0, 2, None), (trend(1), -10, 0, "stationary")):
+        empty_caches()
+        Fv = dist_cdf(D, x200, c, c0=c0, start=st)
+        assert np.array_equal(Fv, np.array([dist_cdf(D, x, c, c0=c0, start=st) for x in x200]))
+    a = ltratio_cdf(-2, "DT", -7)
+    for c in range(-1, -13, -1):
+        ltratio_cdf(-2, "DT", c)
+    empty_caches()
+    assert ltratio_cdf(-2, "DT", -7) == a == ltratio_cdf(-2, trend(1), -7)

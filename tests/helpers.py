@@ -56,6 +56,7 @@ def expect_equal(obj, expected, tolerance):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# (the t-ratio's functions there are the old ones, _dist_cdf_old, _ltratio_cdf_old ...: the tests of the old engines)
 # The general engine: the lines of ref/det_ref.txt (a subset of c/test/det_ref.txt of dflimit-matlab, the values of the
 # Julia general engine of DFLimit.jl, copied by tools/det-ref.py): 'design id spec...' defines a design, 'val' a value
 # of a function of the general engine, 'route' one of the router (the format is in the header of the file).
@@ -170,11 +171,11 @@ def det_value(r, D):
     fn, _, me = fn.partition("@")                     # ('cdf@line', 'pdf@paths', 'quant@auto': the method of the t-ratio)
     me = me or "auto"
     if fn == "cdf":
-        return d.dist_cdf(G, x, c, c0=c0, verified=r["ver"], method=me, rule=ru, **kw)
+        return d._general._dist_cdf_old(G, x, c, c0=c0, verified=r["ver"], method=me, rule=ru, **kw)
     if fn == "pdf":
-        return d.dist_pdf(G, x, c, c0=c0, verified=r["ver"], method=me, rule=ru, **kw)
+        return d._general._dist_pdf_old(G, x, c, c0=c0, verified=r["ver"], method=me, rule=ru, **kw)
     if fn == "quant":
-        return d.dist_quantile(G, x, c, x0=par, tol=1e-9, c0=c0, method=me, rule=ru, **kw)
+        return d._general._dist_quantile_old(G, x, c, x0=par, tol=1e-9, c0=c0, method=me, rule=ru, **kw)
     if fn == "coefcdf":
         return d.coef_cdf(x, G, c, c0=c0, g0=kw["gamma0"], start=kw["start"], gls=kw["gls"], engine="general",
                           verified=r["ver"])
@@ -248,10 +249,10 @@ def det_route(r, D):
     fn, _, mc = fn.partition("@")                     # ('cdf@3': the method of the t-ratio, the codes of the C router)
     me = ("auto", "line", "conditional", "contour", "paths")[int(mc)] if mc else "auto"
     if fn in ("cdf", "pdf"):
-        f = d.ltratio_cdf if fn == "cdf" else d.ltratio_pdf
+        f = d._ltratio._ltratio_cdf_old if fn == "cdf" else d._ltratio._ltratio_pdf_old
         return f(x, cas, c, c0=c0, method=me, engine=eng, **kw)
     if fn == "icdf":
-        return d.ltratio_icdf(x, cas, c, c0=c0, engine=eng, **kw)
+        return d._ltratio._ltratio_icdf_old(x, cas, c, c0=c0, engine=eng, **kw)
     if fn == "mom":
         return d.ltratio_mom(int(x[0]), cas, c, c0=c0, engine=eng, **kw)
     if fn == "coef":

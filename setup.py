@@ -27,10 +27,12 @@ ENGINE_C = ["dfl_special.c", "dfl_mgf.c", "dfl_single.c", "dfl_batch.c", "dfl_ge
             # the transform under regimes by two sweeps and the variance profile of a series
             "dfl_det_step.c",
             # the devices of Bao and Kan (dfl_kan.c includes dfl_kan_jet.h and dfl_kan_logcf.h)
-            "dfl_kan.c", "dfl_det_kan.c"]
+            "dfl_kan.c", "dfl_det_kan.c",
+            # the t-ratio's distribution by the formula along parabolas
+            "dfl_par.c", "dfl_par_api.c"]
 ENGINE_CXX = ["Faddeeva.cc", "faddeeva_shim.cpp"]
 ENGINE_H = ["dflimit.h", "dfl_lock.h", "dfl_vmath.h", "dfl_det_int.h", "dfl_kan_int.h", "dfl_kan_jet.h",
-            "dfl_kan_logcf.h", "Faddeeva.h"]
+            "dfl_kan_logcf.h", "dfl_par_int.h", "Faddeeva.h"]
 MACROS = [("DFL_QUIET", None)]
 
 LIMITED_API = not sysconfig.get_config_var("Py_GIL_DISABLED")

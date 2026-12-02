@@ -32,9 +32,9 @@ arguments, exist in R, MATLAB and Julia.
 
 | function | computes |
 |---|---|
-| `ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto")` | distribution function P[t <= x] of the limit |
-| `ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto")` | its density |
-| `ltratio_icdf(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10)` | quantiles (asymptotic critical values) |
+| `ltratio_cdf(x, cas, c=0, c0=0, g0=0)` | distribution function P[t <= x] of the limit |
+| `ltratio_pdf(x, cas, c=0, c0=0, g0=0)` | its density |
+| `ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=1e-11)` | quantiles (asymptotic critical values) |
 | `ltratio_mom(p, cas, c=0, c0=0, g0=0)` | moments E[t^j], j = 1..p |
 | `coef_cdf(y, cas, c, c0, g0, method)`, `coef_icdf(p, ...)`, `coef_pdf(cas, y, ...)`, `coef_mom(p, cas, ...)` | the coefficient statistic n(phi^ - phi0) |
 | `adfmax_cdf`, `adfmax_pdf`, `adfmax_icdf` | the ADFmax statistic (cases DU, DT, SU, ST) |
@@ -47,7 +47,9 @@ arguments, exist in R, MATLAB and Julia.
 
 The case `cas` is a two-letter code: `D` (fixed start, `g0`, default 0) or `S` (stationary start, c <= -1e-4),
 followed by `K` (no deterministic terms, tau), `U` (intercept, tau_mu) or `T` (intercept and trend, tau_tau);
-`"DG"` is the GLS-detrended trend case (DF-GLS, cbar = -13.5). `method` is `"auto"` (at each point the fastest
+`"DG"` is the GLS-detrended trend case (DF-GLS, cbar = -13.5). The t-ratio's distribution function, density and
+quantiles are computed by one method and take no `method` (see "One method for the t-ratio's distribution" below).
+For the coefficient statistic, and for the t-ratio with a normal component (`rho != 1`), `method` is `"auto"` (at each point the fastest
 representation that one evaluation gives to well below 1e-5), `"single"` (the line integral representation of the
 companion paper), `"double"` (its conditional integral representation) or `"contour"` (the contour integral
 representation, the inversion formula on paths of the lead paper, a fixed start in cases DU, DT only). Every
@@ -70,7 +72,41 @@ distribution function of the t-ratio at 0 with a shifted local null value, and r
 distribution functions). Not in the package, because the C engine does not have it: the boundary type `"fun"` (any
 function g) of `ltratio_region`.
 
+## One method for the t-ratio's distribution
+
+`ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf` (case strings and designs), `dist_cdf`, `dist_pdf`, `dist_quantile` and,
+through them, `local_power` compute by one method, the form along parabolas of the inversion formula of the lead paper (the C engine's
+`dfl_par.c`, a port of `src/DFPar.jl` of DFLimit.jl): for every case string and every design, a local null value c0 on
+both sides, a zero, a fixed and a stationary start, GLS detrending, the statistic that detrends first, and variance
+paths with one c or one c for each regime. For a law (a design with its c, c0, start and so on) the characteristic
+function integrated along parabolas is tabulated once, and a value of the distribution function or of the density is
+then one integral of a fixed kernel. These functions take no `method` or `engine`: passing one is an error that names it.
+
+The distribution function at 1,000 arguments takes 12 to 17 ms from scratch on one thread and 4 to 9 ms on four (cases
+DK, DU, DT and a break in level and slope; an Apple M4 on mains power, 2 December 2026); a single value from scratch 2
+to 8 ms, and a further value of the same law about ten microseconds. On the side on which the parabola turns back
+(c0 > 0 with x < 0, c0 < 0 with x > 0) the first value takes about 115 ms on one thread and 33 ms on four, which is
+more than the previous engines needed for a single value. The last eight laws are kept, so that a loop of scalar calls
+does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
+`x0 = -1.5` to `tol = 1e-11`.
+
+Values come from the previous engines in three situations only. A normal component (`rho != 1`) and the other
+functions of the package (the moments, the coefficient statistic, the ADFmax statistic, the regions, the linear form,
+the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections below
+still apply. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
+than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (some fixed
+starts with a large |c g0|, and no deterministic terms above the unit root with c0 near c), the
+value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
+error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 3: there the table is left unresolved for a start of order
+one, and the previous engines are documented to 3e-6 only and refuse some of the cases. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
+`_ltratio_pdf_old`, `_ltratio_icdf_old` and `dflimit._general._dist_cdf_old`, `_dist_pdf_old`, `_dist_quantile_old`.
+
 ## The general engine
+
+> **The t-ratio's distribution no longer uses the choice of engine and method described here.** `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`, `dist_cdf`, `dist_pdf` and `dist_quantile` compute by one
+> method (see "One method for the t-ratio's distribution" above) and take no `method` or `engine`. What follows describes the two
+> engines of the versions up to 0.5.0, which now serve the other functions, a normal component (`rho != 1`),
+> `verified=True` and the few laws that the form along parabolas hands on.
 
 Since 0.5.0 the package also has the general engine of the C engine: the same limits for any piecewise smooth
 deterministic terms of the regression of y_t on d(t/n) and y_{t-1} (polynomial trends of any order, breaks in level and
@@ -142,9 +178,9 @@ one evaluation by default. The engine's warnings (where one evaluation may be in
 >>> ltratio_icdf([0.01, 0.05, 0.10], D)         # its asymptotic critical values
 array([-5.28735943, -4.75056961, -4.46887591])
 >>> ltratio_cdf(-4.75057, D, -10)               # the power of the 5% test at c = -10
-0.09235786644709337
->>> ltratio_cdf(-2.86157, "DU", -5, engine="auto")    # a case string by the router's rule
-0.11651356209338493
+0.09235786644711763
+>>> ltratio_cdf(-2.86157, trend(0), -5)        # a classical case as a design (case DU)
+0.11651356209343028
 >>> pt_quantile(trend(1), 0.05, -13.5)          # the 5% critical value of the point-optimal test with a trend
 5.704481449372031
 >>> mza_quantile(trend(1), 0.05)                # MZ_alpha with a trend
@@ -272,15 +308,15 @@ being continued along the grids, to 4e-13 the values of before, at the same cost
 >>> ltratio_icdf([0.01, 0.05, 0.10], "DU")     # asymptotic critical values of tau_mu
 array([-3.430353  , -2.86156886, -2.56679107])
 >>> ltratio_cdf(-2.86157, "DU", -5)             # limiting power of the 5% test at c = -5
-0.11651356209338493
+0.11651356209343028
 >>> ltratio_cdf(-2.86157, "SU", -5)             # the same with a stationary start
-0.12496412271269253
+0.12496412271272261
 >>> ltratio_cdf(0, "DK", 2, c0=2)               # t-ratio centred at the true value
-0.6504355619776853
+0.650435561977683
 >>> ltratio_cdf(-2, "DU", -5, g0=1.5)           # fixed start
-0.8649772400770597
+0.8649772400771873
 >>> ltratio_pdf(-2, "DT", -5)                   # density
-0.5088008223323347
+0.5088008223322755
 >>> ltratio_mom(4, "DT")                        # first four moments of tau_tau
 array([ -2.18135582,   5.32067592, -14.0358001 ,  39.5544305 ])
 >>> coef_cdf(-14.0936, "DU", -10)               # power of the 5% coefficient test at c = -10

@@ -2,17 +2,19 @@
 (R/ltratio.R of the R package dflimit).  With a design in place of the case, or with the keyword engine, they go to
 the router over the classical and the general engine (_route.py); with a case string and no engine, to the classical
 engine as before."""
+import math
+
 import numpy as np
 
 from . import _engine
-from ._route import (AUTO, CLASSICAL, DESIGN_DOC, ENGINE_DOC, F_ICDF, brittle, classical_ok, engine_of, route_tuple,
-                     route_x, spec_of, warn_lines)
+from ._route import (AUTO, CLASSICAL, DESIGN_DOC, ENGINE_DOC, F_ICDF, brittle, classical_ok, engine_of, removed_args,
+                     route_tuple, route_x, spec_of, warn_lines)
 from ._ext import ext_active, ext_args
 from ._utils import (Result, cint, dfl_case, dfl_flag, dfl_imethod, dfl_method, dfl_num, dfl_posint, dfl_real, dfl_shape,
                      dfl_tol, f64, fill_doc, warn)
 
 # the operations of _engine.route (py_route in _engine.c)
-R_CDF, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PDF = range(1, 9)
+R_CDF, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PDF, R_CDF_OLD, R_PDF_OLD, R_ICDF_OLD = range(1, 12)
 
 CASES_DOC = """\
 **Cases.** ``cas`` is a two-letter code, the initial observation (``D``: deterministic, i.e. fixed; ``S``: drawn
@@ -24,7 +26,7 @@ is too large for the quadrature, and the functions raise an error) followed by t
   default 0);
 - ``"SK"``, ``"SU"``, ``"ST"``: the same regressions with a stationary start;
 - ``"DG"``: the GLS-detrended trend case of Elliott, Rothenberg and Stock (1996), detrended at cbar = -13.5 (the
-  DF-GLS tests): zero start, the line integral only, no moments."""
+  DF-GLS tests): zero start."""
 
 METHODS_DOC = """\
 **Methods and ranges.** Three exact representations are implemented: the line integral representation of the
@@ -109,6 +111,67 @@ rho : float, default 1
     "mixture"): see `dist_cdf`."""
 
 
+PAR_METHOD_DOC = """\
+**Method.** The distribution function and the density are computed by the form along parabolas of the inversion
+formula of the paper (Gil-Pelaez for U - c0 V - x sqrt(V)): the characteristic function of (U, V) integrated along the
+parabolas t2 = om t1^2 - c0 t1 of the plane is tabulated once for a law (the case or design with its start and
+detrending, ``c``, ``c0`` and the volatility path), and every value is one integral of a fixed kernel; the quantiles by
+a bracket of doubling steps from -1.5 and Newton's method safeguarded by bisection, to ``|dx| < tol``. There is one
+method for every case, design, ``c`` and ``c0``: the keywords ``method`` and ``engine`` of versions up to 0.5.0 were
+removed and raise a ``ValueError`` (except with a normal component, ``rho != 1``, which the old engines compute as
+before, with them). The laws built are kept in a cache of eight (`empty_caches` empties it), and a vector of 16 points
+or more is spread over the engine's threads (`ltratio_threads`).
+
+``c`` must be at most 12 (every ``c`` of a volatility path): beyond, the transform is no longer resolved in double
+precision, and a ``ValueError`` says so. ``c`` must be at least -550; with a stationary start ``c <= -1e-4``; with a
+fixed start (``g0 != 0``) at most 3: beyond, the method's table is not resolved for ``g0`` of order one (at ``c = 4``
+from ``g0 = 1`` with a linear trend, from ``g0 = 2`` with an intercept or none; at ``c = 5`` from ``g0 = 1``), and the
+old engines, to which such values would be handed, are documented to 3e-6 only there and refuse some of the cases, so a
+``ValueError`` is raised; at ``c <= 3`` the tables are resolved for ``|g0| <= 2``. A fixed start with ``g0 = 0`` is the
+zero start.
+
+``verified=True`` computes every value a second time by the old checked engines (the classical engine's checked
+computation for the cases DK, DU, DT, SK, SU, ST, DG without ``vol``, the general engine's checked inversion on paths
+otherwise), gives a ``RuntimeWarning`` where the two differ by more than 1e-9 (the density relative to max(1, f)) and
+returns the formula's values; where the old engines refuse the case (a fixed start outside the region in which they are
+checked, for instance), it raises a ``ValueError``. Where the formula leaves its table unresolved (a few fixed starts
+with a large \\|c g0\\|), the value is taken from the old engines by a fixed rule (the classical engine for a classical
+case, the general engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case.
+
+With a numerator of rank one (case DK, a design without deterministic terms, GLS detrending) and ``c0 > 0`` the density
+is infinite at x* = -2 sqrt(lam c0), lam = 1/2 (or (1 + g0^2)/2 with a fixed start), and ``inf`` is returned there.
+A case string and its design (``trend(0)`` is case DU, with ``start="stationary"`` case SU; ``trend(1)`` with
+``gls=-13.5`` case DG) give the same values; `dist_cdf`, `dist_pdf` and `dist_quantile` are the same computation for a
+design."""
+
+PAR_PARAMS_DOC = """\
+cas : str or Design
+    The case, one of ``"DK"``, ``"DU"``, ``"DT"``, ``"SK"``, ``"SU"``, ``"ST"``, ``"DG"`` (see Notes), or a design
+    (`trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`).
+c : float, default 0
+    The local-to-unity parameter c, phi = 1 + c/n; at most 12, and at most 3 with a fixed start (``g0 != 0``).
+c0 : float, default 0
+    The local null value c0, phi0 = 1 + c0/n.
+g0 : float, default 0
+    The fixed start, y_0 = g0 sigma sqrt(n) (cases DK, DU, DT, or a design).
+verified : bool, default False
+    False: the formula's values; True: also a second evaluation by the old checked engines, with a warning where the
+    two differ (see Notes)."""
+
+PAR_EXT_DOC = """\
+vol : VolPath, optional
+    Volatility and persistence regimes (`volpath`; ``c`` may then be a sequence of one value per regime, each at most
+    0), for the case or the design with its start and detrending (cases SK, SU, ST: the stationary start of the first
+    regime, which needs c < 0 on it; case DG and ``gls``: GLS detrending; a fixed start ``g0 != 0`` is refused with more
+    than one regime): see `dist_cdf`.
+rho : float, default 1
+    A normal component (1: none), the limit rho tau + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio (`cadf_c0`)
+    and of the predictive regression (`predictive_c0`), computed by the old general engine as before (the keyword
+    ``method`` "auto", "lines" or "mixture"): see `dist_cdf`.
+**kw
+    With ``rho != 1`` only: ``method`` and ``engine`` of the old engines. Without a normal component they were removed,
+    and giving either raises a ``ValueError``."""
+
 ERRORS_DOC = """\
 TypeError
     If an argument has the wrong type.
@@ -123,9 +186,9 @@ REFERENCES_DOC = """\
    https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7725619."""
 
 
-@fill_doc(params=PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, methods=METHODS_DOC, references=REFERENCES_DOC,
-          engine=ENGINE_DOC, design=DESIGN_DOC, route=ROUTE_DOC, ext=EXT_DOC)
-def ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engine="auto", start=None, gls=None, vol=None, rho=1):
+@fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
+          design=DESIGN_DOC, ext=PAR_EXT_DOC)
+def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
     """Distribution function of the limit of the Dickey-Fuller t-ratio.
 
     The limit, as the sample size grows, of the distribution function of the least squares t-ratio of the
@@ -141,7 +204,6 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     x : array_like
         The points. ``-inf``, ``inf`` and ``nan`` give 0, 1 (density 0) and ``nan``.
     {params}
-    {engine}
     {design}
     {ext}
 
@@ -153,10 +215,8 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     Warns
     -----
     RuntimeWarning
-        In a regime in which one evaluation is known to be brittle; where points that the line integral refuses get
-        flagged values from the conditional integral (see Notes); with ``verified=True`` and ``method="double"`` or
-        ``"contour"``, if the integral reports at some points that its error estimate is not met; where the general
-        engine reports that one evaluation may be inaccurate.
+        Where the guard hands values to the old engines and, with ``verified=True``, where the second evaluation
+        differs (see Notes).
 
     Raises
     ------
@@ -170,9 +230,7 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     -----
     {cases}
 
-    {methods}
-
-    {route}
+    {method}
 
     References
     ----------
@@ -190,17 +248,15 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     >>> ltratio_cdf(0, "DK", 2, c0=2)        # t-ratio centred at the true value
     0.6504355619...
     >>> from dflimit import perron
-    >>> ltratio_cdf(-4.5, perron("C", 0.3))  # Perron's model C with a break at 0.3 (the general engine)
+    >>> ltratio_cdf(-4.5, perron("C", 0.3))  # Perron's model C with a break at 0.3
     0.014908314...
-    >>> ltratio_cdf(-2.86157, "DU", -5, engine="auto")    # the router's rule for a case string
-    0.1165135620...
     """
-    return _dist(2, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
+    return _par_dist(2, "ltratio_cdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, kw)
 
 
-@fill_doc(params=PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, methods=METHODS_DOC, references=REFERENCES_DOC,
-          engine=ENGINE_DOC, design=DESIGN_DOC, route=ROUTE_DOC, ext=EXT_DOC)
-def ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engine="auto", start=None, gls=None, vol=None, rho=1):
+@fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
+          design=DESIGN_DOC, ext=PAR_EXT_DOC)
+def ltratio_pdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
     """Density of the limit of the Dickey-Fuller t-ratio.
 
     The density of the limit tau = (U - c0 V)/sqrt(V) of `ltratio_cdf`, under phi = 1 + c/n, phi0 = 1 + c0/n.
@@ -210,7 +266,6 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     x : array_like
         The points. ``-inf``, ``inf`` and ``nan`` give 0, 0 and ``nan``.
     {params}
-    {engine}
     {design}
     {ext}
 
@@ -222,9 +277,7 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     Warns
     -----
     RuntimeWarning
-        In a regime in which one evaluation is known to be brittle; where points that the line integral refuses get
-        flagged values from the conditional integral (see Notes); with ``verified=True`` and ``method="double"`` or
-        ``"contour"``, if the integral reports at some points that its error estimate is not met.
+        As `ltratio_cdf`.
 
     Raises
     ------
@@ -238,9 +291,7 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     -----
     {cases}
 
-    {methods}
-
-    {route}
+    {method}
 
     References
     ----------
@@ -255,7 +306,121 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engin
     >>> ltratio_pdf(-3.5, trend(2), -5)      # a quadratic trend
     0.326334...
     """
-    return _dist(1, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
+    return _par_dist(1, "ltratio_pdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, kw)
+
+
+def _par_dist(kind, fn, x, cas, c, c0, g0, verified, start, gls, vol, rho, kw):
+    """The formula along parabolas through the router (dfl_engine_dist_ext with engine and method 0); with rho != 1 the
+    old engines with the method and engine of kw."""
+    method, engine = removed_args(fn, rho, kw)
+    if float(rho) != 1:
+        return _dist_old(kind, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
+    S = spec_of(cas, g0, start, gls)
+    cx, rx, vb = ext_args(vol, 1.0, c, fn)
+    a = dfl_real(x, "x")
+    out, wd, wc = _engine.route(R_CDF if kind == 2 else R_PDF, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), AUTO, 0,
+                                dfl_flag(verified, "verified"), 0.0, 1.0, vb)
+    warn_lines(wc, wd)
+    return dfl_shape(f64(out), a)
+
+
+@fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
+          design=DESIGN_DOC, ext=PAR_EXT_DOC)
+def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
+    """Quantiles of the limit of the Dickey-Fuller t-ratio.
+
+    The p-quantiles of the limit of `ltratio_cdf`, by the formula along parabolas: a bracket by doubling steps from
+    -1.5, then Newton's method on `ltratio_cdf` with `ltratio_pdf` as the derivative, safeguarded by bisection, to
+    ``|dx| < tol``.
+
+    Parameters
+    ----------
+    p : array_like
+        The probabilities, in (0, 1).
+    {params}
+    tol : float, optional
+        The tolerance on the quantile (None: 1e-11; with ``rho != 1`` the old default 1e-10).
+    info : bool, default False
+        If true, return a `Result` (a dict whose keys are also attributes) with the quantiles ``q`` and the
+        distribution function ``F`` at ``q``, each of the shape of ``p``.
+    {design}
+    {ext}
+
+    Returns
+    -------
+    float or numpy.ndarray or Result
+        The quantiles: a float for a scalar ``p``, otherwise an array of the shape of ``p`` (or the `Result`
+        described under ``info``).
+
+    Warns
+    -----
+    RuntimeWarning
+        As `ltratio_cdf`; with ``verified=True`` where the distribution function at a quantile by the old checked
+        engines differs from ``p`` by more than 1e-9.
+
+    Raises
+    ------
+    {errors}
+
+    See Also
+    --------
+    ltratio_cdf, dist_quantile
+
+    Notes
+    -----
+    {cases}
+
+    {method}
+
+    References
+    ----------
+    {references}
+
+    Examples
+    --------
+    >>> from dflimit import ltratio_icdf
+    >>> ltratio_icdf([0.01, 0.05, 0.10], "DU")   # asymptotic critical values of tau_mu
+    array([-3.430353..., -2.861568..., -2.566791...])
+    >>> from dflimit import perron
+    >>> ltratio_icdf(0.05, perron("C", [0.3, 0.7]))     # Perron's model C with two breaks
+    -4.750569...
+    """
+    method, engine = removed_args("ltratio_icdf", rho, kw)
+    if float(rho) != 1:
+        return _ltratio_icdf_old(p, cas, c, c0, g0, method, 1e-10 if tol is None else tol, info, verified, engine=engine, start=start,
+                                 gls=gls, vol=vol, rho=rho)
+    S = spec_of(cas, g0, start, gls)
+    cx, rx, vb = ext_args(vol, 1.0, c, "ltratio_icdf")
+    a = dfl_real(p, "p")
+    if not np.all((a > 0) & (a < 1)):
+        raise ValueError("ltratio_icdf: p must lie in (0, 1)")
+    tl = 1e-11 if tol is None else dfl_num(tol, "tol")
+    c0 = dfl_num(c0, "c0")
+    if dfl_flag(verified, "verified"):
+        # (with verified=True the general engine's interface of the same law, dist_quantile, which checks F(q) = p by the
+        # old engines: the classical engine for a classical case)
+        from ._general import DET_Q, _call
+        opts = (c0, S.start, S.g0, S.gls, 1, 0, 0) + ((1.0, vb) if vb is not None else ())
+        q = _call(DET_Q, S.design, a.ravel(), cx, opts, math.nan, tl).copy()
+    else:
+        q, wd, wc = _engine.route(R_ICDF, route_tuple(S), a.tobytes(), cx, c0, AUTO, 0, 0, tl, 1.0, vb)
+        warn_lines(wc, wd)
+        q = f64(q)
+    q = dfl_shape(q, a)
+    if not info:
+        return q
+    return Result(q=q, F=ltratio_cdf(q, cas, c, c0, g0, start=start, gls=gls, vol=vol))
+
+
+def _ltratio_cdf_old(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engine="auto", start=None, gls=None, vol=None, rho=1):
+    """The distribution function by the engines of versions up to 0.5.0 (method and engine): the tests of the old
+    engines, a normal component."""
+    return _dist_old(2, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
+
+
+def _ltratio_pdf_old(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engine="auto", start=None, gls=None, vol=None, rho=1):
+    """The density by the engines of versions up to 0.5.0 (see `_ltratio_cdf_old`)."""
+    return _dist_old(1, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
 
 
 def _classical(S, e, c, c0, me, ve):
@@ -264,14 +429,14 @@ def _classical(S, e, c, c0, me, ve):
     return e == CLASSICAL or (e == AUTO and (me != 0 or ve) and (S.named or classical_ok(S, c, c0, me)))
 
 
-def _dist(kind, x, cas, c, c0, g0, method, verified=False, engine="auto", start=None, gls=None, vol=None, rho=1):
+def _dist_old(kind, x, cas, c, c0, g0, method, verified=False, engine="auto", start=None, gls=None, vol=None, rho=1):
     S = spec_of(cas, g0, start, gls)
     e = engine_of(S, engine)
     cx, rx, vb = ext_args(vol, rho, c, "ltratio_cdf" if kind == 2 else "ltratio_pdf")
     if ext_active(rx, vb):
         # (the extensions of the limit: the general engine for the case or the design, through the router)
         a = dfl_real(x, "x")
-        out, wd, wc = _engine.route(R_CDF if kind == 2 else R_PDF, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e,
+        out, wd, wc = _engine.route(R_CDF_OLD if kind == 2 else R_PDF_OLD, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e,
                                     ext_method(method), dfl_flag(verified, "verified"), 0.0, rx, vb)
         warn_lines(wc, wd)
         return dfl_shape(f64(out), a)
@@ -281,7 +446,7 @@ def _dist(kind, x, cas, c, c0, g0, method, verified=False, engine="auto", start=
         return _dist_classical(kind, x, S.case, c, c0, S.g0, me, ve)
     a = dfl_real(x, "x")
     c, c0 = dfl_num(c, "c"), dfl_num(c0, "c0")
-    out, wd, wc = _engine.route(R_CDF if kind == 2 else R_PDF, route_tuple(S), a.tobytes(), c, c0, e, me, ve, 0.0)
+    out, wd, wc = _engine.route(R_CDF_OLD if kind == 2 else R_PDF_OLD, route_tuple(S), a.tobytes(), c, c0, e, me, ve, 0.0)
     v = f64(out)
     warn_lines(brittle(kind, S, c, c0, a, v) if e == AUTO else "", wc, wd)
     return dfl_shape(v, a)
@@ -303,71 +468,9 @@ def _dist_classical(kind, x, cas, c, c0, g0, me, ve):
     return dfl_shape(f64(out), a)
 
 
-@fill_doc(params=PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, references=REFERENCES_DOC, engine=ENGINE_DOC,
-          design=DESIGN_DOC, route=ROUTE_DOC, ext=EXT_DOC)
-def ltratio_icdf(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=False, verified=False, *, engine="auto", start=None,
+def _ltratio_icdf_old(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=False, verified=False, *, engine="auto", start=None,
                  gls=None, vol=None, rho=1):
-    """Quantiles of the limit of the Dickey-Fuller t-ratio.
-
-    The p-quantiles of the limit of `ltratio_cdf`, by Newton's method with `ltratio_pdf` as the derivative,
-    safeguarded by bisection, started at the normal approximation from the first two moments (`ltratio_mom`).
-
-    Parameters
-    ----------
-    p : array_like
-        The probabilities, in (0, 1).
-    {params}
-    tol : float, default 1e-10
-        The tolerance on the quantile.
-    info : bool, default False
-        If true, return a `Result` (a dict whose keys are also attributes) with the quantiles ``q``, the
-        distribution function ``F`` at ``q``, the numbers of iterations ``iter`` and the convergence flags ``conv``,
-        each of the shape of ``p`` (by the router: ``q`` and ``F`` only).
-    {engine}
-    {design}
-    {ext}
-
-    Returns
-    -------
-    float or numpy.ndarray or Result
-        The quantiles: a float for a scalar ``p``, otherwise an array of the shape of ``p`` (or the `Result`
-        described under ``info``).
-
-    Warns
-    -----
-    RuntimeWarning
-        If Newton's method did not converge at some points.
-
-    Raises
-    ------
-    {errors}
-
-    See Also
-    --------
-    ltratio_cdf, dist_quantile
-
-    Notes
-    -----
-    {cases}
-
-    {route}
-
-    By the router the quantiles of the general engine start at the normal approximation from its moments too;
-    ``verified=True`` is the classical engine's.
-
-    References
-    ----------
-    {references}
-
-    Examples
-    --------
-    >>> from dflimit import ltratio_icdf
-    >>> ltratio_icdf([0.01, 0.05, 0.10], "DU")   # asymptotic critical values of tau_mu
-    array([-3.430353..., -2.861568..., -2.566791...])
-    >>> from dflimit import perron
-    >>> ltratio_icdf(0.05, perron("C", [0.3, 0.7]))     # Perron's model C with two breaks
-    -4.750569...
-    """
+    """The quantiles by the engines of versions up to 0.5.0 (see `_ltratio_cdf_old`)."""
     S = spec_of(cas, g0, start, gls)
     e = engine_of(S, engine)
     cx, rx, vb = ext_args(vol, rho, c, "ltratio_icdf")
@@ -377,13 +480,13 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=False, 
         a = dfl_real(p, "p")
         if not np.all((a > 0) & (a < 1)):
             raise ValueError("p must lie in (0, 1)")
-        q, wd, wc = _engine.route(R_ICDF, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e, ext_method(method), 0,
+        q, wd, wc = _engine.route(R_ICDF_OLD, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e, ext_method(method), 0,
                                   dfl_num(tol, "tol"), rx, vb)
         warn_lines(wc, wd)
         q = dfl_shape(f64(q), a)
         if not info:
             return q
-        return Result(q=q, F=_dist(2, q, cas, c, c0, g0, method, False, engine, start, gls, vol, rho))
+        return Result(q=q, F=_dist_old(2, q, cas, c, c0, g0, method, False, engine, start, gls, vol, rho))
     me = dfl_method(method)
     ve = dfl_flag(verified, "verified")
     if _classical(S, e, c, c0, me, ve):
@@ -393,14 +496,14 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=False, 
                          "engine has none")
     a = dfl_real(p, "p")
     c, c0, tol = dfl_num(c, "c"), dfl_num(c0, "c0"), dfl_num(tol, "tol")
-    q, wd, wc = _engine.route(R_ICDF, route_tuple(S), a.tobytes(), c, c0, e, me, 0, tol)
+    q, wd, wc = _engine.route(R_ICDF_OLD, route_tuple(S), a.tobytes(), c, c0, e, me, 0, tol)
     qv = f64(q)
     # (the brittle regime of the classical search, where the rule takes it)
     warn_lines(brittle(2, S, c, c0, [0.0], f=F_ICDF) if e == AUTO else "", wc, wd)
     q = dfl_shape(qv, a)
     if not info:
         return q
-    return Result(q=q, F=_dist(2, q, cas, c, c0, g0, method, False, engine, start, gls))
+    return Result(q=q, F=_dist_old(2, q, cas, c, c0, g0, method, False, engine, start, gls))
 
 
 def _icdf_classical(p, cas, c, c0, g0, me, tol, info, ve):

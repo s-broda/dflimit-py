@@ -12,6 +12,7 @@ import pytest
 import dflimit
 from dflimit import (adfmax_cdf, adfmax_icdf, adfmax_pdf, coef_cdf, ltratio_cdf, ltratio_icdf, ltratio_lincdf,
                      ltratio_mom, ltratio_pdf, ltratio_region, ltratio_threads, power_envelope)
+from dflimit._ltratio import _ltratio_cdf_old as ltratio_cdf_old, _ltratio_icdf_old as ltratio_icdf_old  # (the old functions)
 
 
 def test_shape_and_non_finite_points():
@@ -60,10 +61,10 @@ def test_scalars_give_floats_and_arrays_keep_their_shape():
 
 def test_info_results():
     # (the information of the classical engine, engine="classical"; the router's, the default, has q and F)
-    r = ltratio_icdf(0.05, "DU", info=True, engine="classical")
+    r = ltratio_icdf_old(0.05, "DU", info=True, engine="classical")
     assert set(r) == {"q", "F", "iter", "conv"}
     assert r.q == r["q"] and type(r.q) is float and type(r.iter) is int and r.conv is True
-    r = ltratio_icdf([0.05, 0.1], "DU", info=True, engine="classical")
+    r = ltratio_icdf_old([0.05, 0.1], "DU", info=True, engine="classical")
     assert r.q.shape == r.F.shape == r.iter.shape == r.conv.shape == (2,) and r.conv.dtype == bool
     r = ltratio_mom(2, "DU", info=True)
     assert set(r) == {"m", "err"} and r.m.shape == r.err.shape == (2,)
@@ -77,17 +78,17 @@ def test_info_results():
 
 def test_engine_errors_become_value_errors():
     cases = [
-        (lambda: ltratio_cdf(0, "DU", -600), "at least -550"),
-        (lambda: ltratio_cdf(0, "SU", 1), r"requires c <= -1e-4"),
-        (lambda: ltratio_cdf(0, "DU", -5, g0=3), "fixed start"),
-        (lambda: ltratio_cdf(0, "SU", -5, g0=1, engine="classical"), "applies to cases DK, DU, DT"),
-        (lambda: ltratio_cdf(0, "SU", -5, g0=1), "exclude each other"),
+        (lambda: ltratio_cdf_old(0, "DU", -600), "at least -550"),
+        (lambda: ltratio_cdf_old(0, "SU", 1), r"requires c <= -1e-4"),
+        (lambda: ltratio_cdf_old(0, "DU", -5, g0=3), "fixed start"),
+        (lambda: ltratio_cdf_old(0, "SU", -5, g0=1, engine="classical"), "applies to cases DK, DU, DT"),
+        (lambda: ltratio_cdf_old(0, "SU", -5, g0=1), "exclude each other"),
         (lambda: ltratio_mom(2, "DG"), "not available"),
-        (lambda: ltratio_cdf(0, "DG", method="double"), "single integral only"),
-        (lambda: ltratio_icdf(1, "DU"), r"\(0, 1\)"),
-        (lambda: ltratio_cdf(0, "DU", c=math.nan), "single number"),
-        (lambda: ltratio_cdf(0, "XX"), "the case must be"),
-        (lambda: ltratio_cdf(0, "DU", method="fast"), "method must be"),
+        (lambda: ltratio_cdf_old(0, "DG", method="double"), "single integral only"),
+        (lambda: ltratio_icdf_old(1, "DU"), r"\(0, 1\)"),
+        (lambda: ltratio_cdf_old(0, "DU", c=math.nan), "single number"),
+        (lambda: ltratio_cdf_old(0, "XX"), "the case must be"),
+        (lambda: ltratio_cdf_old(0, "DU", method="fast"), "method must be"),
         (lambda: adfmax_cdf(0, "DK"), "the case must be one of DU, DT, SU, ST"),
         (lambda: ltratio_region({"type": "fun", "g": abs}), "not available"),
         (lambda: ltratio_region({"type": "line", "a": 1}), "needs the key 'b'"),
@@ -118,7 +119,7 @@ def test_type_errors():
         (lambda: ltratio_cdf([1 + 1j], "DU"), "x must be numeric"),
         (lambda: ltratio_icdf("a", "DU"), "p must be numeric"),
         (lambda: ltratio_cdf(0, 1), "the case must be"),
-        (lambda: ltratio_cdf(0, "DU", method=1), "method must be"),
+        (lambda: ltratio_cdf_old(0, "DU", method=1), "method must be"),
         (lambda: ltratio_cdf(0, "DU", c=None), "c must be a single number"),
         (lambda: ltratio_cdf(0, "DU", c=True), "c must be a single number"),
         (lambda: ltratio_cdf(0, "DU", c0="1"), "c0 must be a single number"),
@@ -204,11 +205,11 @@ def test_warnings(monkeypatch):
         monkeypatch.setattr(mod, "_engine", fake)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        ltratio_cdf([-1, 0], "DU", method="auto", engine="classical")    # (no warning without method double)
+        ltratio_cdf_old([-1, 0], "DU", method="auto", engine="classical")    # (no warning without method double)
     # (the warnings of the classical entry points, engine="classical"; the fake engine has no router)
     cases = [
-        (lambda: ltratio_cdf([-1, 0], "DU", method="double", verified=True), "did not meet its error estimate at 2 of 2 points"),
-        (lambda: ltratio_icdf([0.1, 0.2, 0.3], "DU", engine="classical"), "Newton's method did not converge at 3 of 3 points"),
+        (lambda: ltratio_cdf_old([-1, 0], "DU", method="double", verified=True), "did not meet its error estimate at 2 of 2 points"),
+        (lambda: ltratio_icdf_old([0.1, 0.2, 0.3], "DU", engine="classical"), "Newton's method did not converge at 3 of 3 points"),
         (lambda: adfmax_cdf(-2, "DU", engine="classical"), "at 1 of 1 points; the result may be inaccurate there"),
         (lambda: ltratio_region({"type": "line", "a": -3.5, "b": 0}), "the error estimate 1.0e-03 is above"),
     ]

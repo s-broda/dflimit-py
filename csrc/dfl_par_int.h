@@ -1,0 +1,51 @@
+/* dfl_par_int.h: the internals of the formula along parabolas (dfl_par.c, a port of src/DFPar.jl of DFLimit.jl, the
+ * module DFLimit.DFDet.DFPar), and of its user-level functions (dfl_par_api.c).  Not part of the public interface; the
+ * test program dfl_test_par.c includes it for the check of Psi.
+ *
+ * The method: the characteristic function of (U, V) on the parabolas t2 = om t1^2 - c0 t1 of the plane,
+ *
+ *   P(T <= q) = 1/2 - pi^{-3/2} Im{ e^{-i sg pi/4} 2 int_0^inf exp(i sg y^2) Psi(sg q^2/(4 y^2)) dy },   sg = -sign(q),
+ *   Psi(om)   = int_0^inf [ phi(u, om u^2 - c0 u) - 1{u < 1} ] du/u,
+ *
+ * the density the same with dPsi/dlog|om| in place of Psi, times -2/q; where the parabola turns (sg c0 > 0) Psi is split
+ * into S + exp(-i lam c0/om) A with S and A smooth.  Psi is tabulated lazily in L = log|om| for each side (Chebyshev leaves
+ * stored as uniform tables, quintic interpolation, an asymptotic top), and each value is one integral in y of a fixed
+ * kernel; near q = 0 a Chebyshev series in q. */
+#ifndef DFL_PAR_INT_H
+#define DFL_PAR_INT_H
+#include "dfl_det_int.h"
+
+typedef struct par_law par_law;
+/* the identity of a law: the design (copied), c (scalar, or the regimes' c with vol), c0, the start, gamma0, gls, vol */
+typedef struct {
+    double c0; int start; double gamma0; double gls;
+    const dfl_vol *vol;
+} par_args_t;
+/* builds the law (parab2): the transforms on the grid in z; nothing of Psi is computed here.  0, or 1 with the error */
+int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **out, char *err, size_t errlen);
+void par_law_free(par_law *Q);
+/* the values (pcdf, ppdf; kind 2 the distribution function, 1 the density) at n points, the vector over the threads from
+ * PAR_NTHR points (after the tables are filled serially); 0, or 1 with an error of the guard's engines */
+int par_values(par_law *Q, int kind, int n, const double *q, double *out, char *err, size_t errlen);
+/* the p-quantile (pquantile): a bracket by doubling steps from x0, Newton's method safeguarded by bisection */
+int par_quantile1(par_law *Q, double p, double x0, double tol, double *x, char *err, size_t errlen);
+/* the number of values handed to the old engines by the guard (Q.neng) */
+int par_law_neng(const par_law *Q);
+/* (checks) Psi and dPsi/dL at om = sg e^L directly (psid; on the turning side S and A); the grid's size; the table's
+ * unresolved tail */
+void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
+void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
+double par_unres(const par_law *Q, int sg);
+#define PAR_NTHR 16
+
+/* the cache of laws (eight, behind one lock that an evaluation holds; dfl_det_empty_caches empties it) */
+void par_cache_clear(void);
+int par_cache_size(void);
+int par_cache_neng(const dfl_design *D, double c, const par_args_t *a);
+/* the core of the t-ratio functions with rho = 1 (dfl_par_api.c): the checks of a call (the removed method, the options of
+ * the old inversion only with verified = 1, c <= DFL_PAR_CMAX, c >= -550, the start), the law from the cache, the values (or
+ * the quantiles from x0, NaN: -1.5, to tol, NaN or <= 0: 1e-11), and with o->verified the check by the old engines; fn
+ * names the function in the messages.  The caller clears the warnings (det_warn_clear) */
+int det_par_dist(const char *fn, int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
+int det_par_quantile(const char *fn, const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
+#endif

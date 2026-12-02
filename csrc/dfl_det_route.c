@@ -8,6 +8,7 @@
  * c/test/engine_table_c.txt): see the comments in dfl_autoengine. */
 #include "dfl_det_int.h"
 #include "dfl_kan_int.h"
+#include "dfl_par_int.h"
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* the classical case of a computation: model 1..4 and stat, or 0 */
@@ -236,7 +237,7 @@ static int gen_method(int method, int *gm, char *err, size_t errlen)
 static int gen_dist(int kind, int n, const double *x, const spec_t *R, double c, double c0, int verified, int gm, double *out, char *err, size_t errlen)
 {
     dfl_det_opts o; det_opts_of(R, c0, verified, &o); o.method = gm;
-    if (dfl_det_dist(kind, R->D, n, x, c, &o, out, err, errlen)) return 1;
+    if (dfl_det_dist_old(kind, R->D, n, x, c, &o, out, err, errlen)) return 1;
     if (kind == 1) for (int k = 0; k < n; k++) if (out[k] < 0) out[k] = 0;
     return 0;
 }
@@ -269,7 +270,7 @@ static int merged_dist(int kind, int n, const double *x, const spec_t *R, double
     free(eng); free(xg); free(vg); free(ig);
     return rc;
 }
-int dfl_engine_dist(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified, double *out, char *err, size_t errlen)
+int dfl_engine_dist_old(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified, double *out, char *err, size_t errlen)
 {
     warn_entry();
     spec_t R; if (resolve(S, &R, err, errlen)) return 1;
@@ -323,7 +324,7 @@ static int gen_icdf(int n, const double *p, const spec_t *R, double c, double c0
     det_warn_clear(); det_warn_hold(1);
     for (int k = 0; k < n; k++) {
         if (!(p[k] > 0 && p[k] < 1)) { snprintf(err, errlen, "p must lie in (0, 1)"); det_warn_hold(0); return 1; }
-        if (dfl_det_quantile(R->D, 1, &p[k], c, x0 + sd * sqrt(2) * erfinv_(2 * p[k] - 1), tol, &o, &q[k], err, errlen)) { det_warn_hold(0); return 1; }
+        if (dfl_det_quantile_old(R->D, 1, &p[k], c, x0 + sd * sqrt(2) * erfinv_(2 * p[k] - 1), tol, &o, &q[k], err, errlen)) { det_warn_hold(0); return 1; }
     }
     det_warn_hold(0);
     return 0;
@@ -341,24 +342,24 @@ static int ext_method(int method)
     }
 }
 #define EXT_CLASSICAL_MSG "engine classical: the extensions of the limit (vol and rho) are computed by the general engine"
-int dfl_engine_dist_ext(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified,
-                        const dfl_vol *vol, double rho, double *out, char *err, size_t errlen)
+int dfl_engine_dist_ext_old(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified,
+                            const dfl_vol *vol, double rho, double *out, char *err, size_t errlen)
 {
-    if (!vol && rho == 1) return dfl_engine_dist(kind, n, x, S, c, c0, engine, method, verified, out, err, errlen);
+    if (!vol && rho == 1) return dfl_engine_dist_old(kind, n, x, S, c, c0, engine, method, verified, out, err, errlen);
     warn_entry();
     if (engine < 0 || engine > 2) { snprintf(err, errlen, "engine must be auto (0), classical (1) or general (2)"); return 1; }
     if (engine == DFL_ENGINE_CLASSICAL) { snprintf(err, errlen, EXT_CLASSICAL_MSG); return 1; }
     spec_t R; if (resolve(S, &R, err, errlen)) return 1;
     dfl_det_opts o; det_opts_of(&R, c0, verified, &o); o.method = ext_method(method); o.vol = vol; o.rho = rho;
-    int rc = dfl_det_dist(kind, R.D, n, x, c, &o, out, err, errlen);
+    int rc = dfl_det_dist_old(kind, R.D, n, x, c, &o, out, err, errlen);
     if (!rc && kind == 1) for (int k = 0; k < n; k++) if (out[k] < 0) out[k] = 0;
     spec_free(&R);
     return rc;
 }
-int dfl_engine_icdf_ext(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol,
-                        const dfl_vol *vol, double rho, double *q, char *err, size_t errlen)
+int dfl_engine_icdf_ext_old(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol,
+                            const dfl_vol *vol, double rho, double *q, char *err, size_t errlen)
 {
-    if (!vol && rho == 1) return dfl_engine_icdf(n, p, S, c, c0, engine, method, tol, q, err, errlen);
+    if (!vol && rho == 1) return dfl_engine_icdf_old(n, p, S, c, c0, engine, method, tol, q, err, errlen);
     warn_entry();
     if (engine < 0 || engine > 2) { snprintf(err, errlen, "engine must be auto (0), classical (1) or general (2)"); return 1; }
     if (engine == DFL_ENGINE_CLASSICAL) { snprintf(err, errlen, EXT_CLASSICAL_MSG); return 1; }
@@ -380,7 +381,7 @@ int dfl_engine_icdf_ext(int n, const double *p, const dfl_spec *S, double c, dou
     det_warn_hold(1);
     for (int k = 0; k < n && !rc; k++) {
         if (!(p[k] > 0 && p[k] < 1)) { snprintf(err, errlen, "p must lie in (0, 1)"); rc = 1; break; }
-        rc = dfl_det_quantile(R.D, 1, &p[k], c, mu + sd * sqrt(2) * erfinv_(2 * p[k] - 1), tol, &o, &q[k], err, errlen);
+        rc = dfl_det_quantile_old(R.D, 1, &p[k], c, mu + sd * sqrt(2) * erfinv_(2 * p[k] - 1), tol, &o, &q[k], err, errlen);
     }
     det_warn_hold(0);
     spec_free(&R);
@@ -419,8 +420,8 @@ static int routed_icdf(int n, const double *p, const spec_t *R, double c, double
     dfl_spec S = {NULL, R->model, R->start, R->g0, R->gls};
     cwarn_t cw = {""};
     int rc = 0;
-#define CDF(xx, o) do { double x_ = (xx); rc = dfl_engine_dist(2, 1, &x_, &S, c, c0, DFL_ENGINE_AUTO, method, 0, &(o), err, errlen); cwarn_take(&cw); if (rc) goto done; } while (0)
-#define PDF(xx, o) do { double x_ = (xx); rc = dfl_engine_dist(1, 1, &x_, &S, c, c0, DFL_ENGINE_AUTO, method, 0, &(o), err, errlen); cwarn_take(&cw); if (rc) goto done; } while (0)
+#define CDF(xx, o) do { double x_ = (xx); rc = dfl_engine_dist_old(2, 1, &x_, &S, c, c0, DFL_ENGINE_AUTO, method, 0, &(o), err, errlen); cwarn_take(&cw); if (rc) goto done; } while (0)
+#define PDF(xx, o) do { double x_ = (xx); rc = dfl_engine_dist_old(1, 1, &x_, &S, c, c0, DFL_ENGINE_AUTO, method, 0, &(o), err, errlen); cwarn_take(&cw); if (rc) goto done; } while (0)
     det_warn_hold(1);
     for (int k = 0; k < n; k++) {
         double pk = p[k];
@@ -449,7 +450,7 @@ done:
     cwarn_put(&cw);
     return rc;
 }
-int dfl_engine_icdf(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol, double *q, char *err, size_t errlen)
+int dfl_engine_icdf_old(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol, double *q, char *err, size_t errlen)
 {
     warn_entry();
     spec_t R; if (resolve(S, &R, err, errlen)) return 1;
@@ -468,6 +469,60 @@ int dfl_engine_icdf(int n, const double *p, const dfl_spec *S, double c, double 
     }
     spec_free(&R);
     return rc;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* The t-ratio's distribution function, density and quantiles of a case or a design by the formula along parabolas
+ * (par_ltratio, par_ltratio_icdf, par_spec_dist, par_spec_icdf of merged.jl; dfl_par.c, dfl_par_api.c): one method for
+ * every case, design, c and c0.  The arguments engine and method stay in the signatures for a normal component (rho != 1),
+ * which the old engines compute with them (dfl_engine_dist_ext_old, dfl_engine_icdf_ext_old); with rho = 1 they must be
+ * DFL_ENGINE_AUTO and 0, and any other value is an error that names the removed choice.  A case code with g0 != 0 must be
+ * DK, DU or DT.  The old functions, the router's choice of engine as before, are dfl_engine_dist_old, dfl_engine_icdf_old
+ * and their _ext forms. */
+#define PAR_ENGINE_MSG "%s: the argument engine was removed: the t-ratio's distribution has one method, the formula along parabolas (engine must be 0, DFL_ENGINE_AUTO)"
+#define PAR_METHOD_MSG "%s: the argument method was removed: the t-ratio's distribution has one method, the formula along parabolas (method must be 0)"
+static int par_route_args(const char *fn, const dfl_spec *S, int engine, int method, char *err, size_t errlen)
+{
+    if (engine != DFL_ENGINE_AUTO) { snprintf(err, errlen, PAR_ENGINE_MSG, fn); return 1; }
+    if (method != 0) { snprintf(err, errlen, PAR_METHOD_MSG, fn); return 1; }
+    if (!S) { snprintf(err, errlen, "%s: no case or design", fn); return 1; }
+    /* (the classical engine's check of a case code that keeps its meaning: g0 with cases DK, DU, DT only) */
+    if (!S->D && isfinite(S->g0) && S->g0 != 0 && (S->start == DFL_START_STAT || S->model == 4)) { snprintf(err, errlen, "%s: g0 (a fixed start) applies to cases DK, DU, DT only", fn); return 1; }
+    return 0;
+}
+int dfl_engine_dist_ext(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified,
+                        const dfl_vol *vol, double rho, double *out, char *err, size_t errlen)
+{
+    if (rho != 1) return dfl_engine_dist_ext_old(kind, n, x, S, c, c0, engine, method, verified, vol, rho, out, err, errlen);
+    warn_entry();
+    const char *fn = kind == 2 ? "ltratio_cdf" : "ltratio_pdf";
+    if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
+    if (par_route_args(fn, S, engine, method, err, errlen)) return 1;
+    spec_t R; if (resolve(S, &R, err, errlen)) return 1;
+    dfl_det_opts o; det_opts_of(&R, c0, verified, &o); o.vol = vol;
+    int rc = det_par_dist(fn, kind, R.D, n, x, c, &o, out, err, errlen);
+    spec_free(&R);
+    return rc;
+}
+int dfl_engine_dist(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified, double *out, char *err, size_t errlen)
+{
+    return dfl_engine_dist_ext(kind, n, x, S, c, c0, engine, method, verified, NULL, 1.0, out, err, errlen);
+}
+int dfl_engine_icdf_ext(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol,
+                        const dfl_vol *vol, double rho, double *q, char *err, size_t errlen)
+{
+    if (rho != 1) return dfl_engine_icdf_ext_old(n, p, S, c, c0, engine, method, tol, vol, rho, q, err, errlen);
+    warn_entry();
+    if (par_route_args("ltratio_icdf", S, engine, method, err, errlen)) return 1;
+    spec_t R; if (resolve(S, &R, err, errlen)) return 1;
+    dfl_det_opts o; det_opts_of(&R, c0, 0, &o); o.vol = vol;
+    int rc = det_par_quantile("ltratio_icdf", R.D, n, p, c, NAN, tol, &o, q, err, errlen);
+    spec_free(&R);
+    return rc;
+}
+int dfl_engine_icdf(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol, double *q, char *err, size_t errlen)
+{
+    return dfl_engine_icdf_ext(n, p, S, c, c0, engine, method, tol, NULL, 1.0, q, err, errlen);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -634,7 +689,7 @@ static int coef_engine(int n, const double *y, const spec_t *R, double c, double
     for (int k = 0; k < n && !rc; k++) {
         if (!isfinite(y[k])) { out[k] = isnan(y[k]) ? NAN : y[k] > 0 ? 1.0 : 0.0; continue; }
         double x0 = 0;
-        rc = dfl_engine_dist(2, 1, &x0, &S2, c, c0 + y[k], engine, method, verified, &out[k], err, errlen);
+        rc = dfl_engine_dist_old(2, 1, &x0, &S2, c, c0 + y[k], engine, method, verified, &out[k], err, errlen);
         cwarn_take(&cw);
     }
     det_warn_hold(0);
