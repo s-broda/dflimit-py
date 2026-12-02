@@ -29,7 +29,7 @@ def _design(tok):
 
 
 def _cases():
-    cases, vals = {}, {}
+    cases, vals, guard = {}, {}, set()
     with open(REF) as f:
         for line in f:
             if line.startswith("#"):
@@ -50,7 +50,9 @@ def _cases():
                 cases[s[1]] = r
             elif s[0] in ("F", "f", "Q"):
                 vals.setdefault((s[1], s[0]), []).append((float(s[2]), float(s[3])))
-    return cases, vals
+            elif s[0] == "N" and int(s[2]) > 0:        # (a law on which the guard hands values to the old engines)
+                guard.add(s[1])
+    return cases, vals, guard
 
 
 def _eval(r, kind, x):
@@ -64,7 +66,7 @@ def _eval(r, kind, x):
 
 
 def test_reference_values_of_dflimit_jl():
-    cases, vals = _cases()
+    cases, vals, guard = _cases()
     worst = {"F": 0.0, "f": 0.0, "Q": 0.0}
     bad = []
     for (cid, kind), xv in vals.items():
@@ -80,6 +82,10 @@ def test_reference_values_of_dflimit_jl():
         # (the density in the gap |x| < 0.1 of a fixed start with |c gamma0| >= 25: noise of order 1e-8 in both engines)
         if kind == "f" and not r["K"] and r["start"] == "fixed" and abs(np.ravel(r["c"])[0] * r["gamma0"]) >= 25:
             tol[np.abs(x) < 0.1] = 1e-9
+        # (a law on which the guard hands values to the old engines: those values differ between platforms by more than
+        # 1e-10, 1.5e-10 for an intercept with c = -150, gamma0 = 1 on Linux and on Intel; the old engines' tolerances)
+        if cid in guard:
+            tol[:] = 1e-6 if kind == "Q" else 1e-8
         if np.any(tol < 1e-9):
             worst[kind] = max(worst[kind], float(np.max(d[tol < 1e-9])))
         for k in np.nonzero(~(d <= tol))[0]:
