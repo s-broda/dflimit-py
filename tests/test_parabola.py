@@ -86,6 +86,11 @@ def test_reference_values_of_dflimit_jl():
         # 1e-10, 1.5e-10 for an intercept with c = -150, gamma0 = 1 on Linux and on Intel; the old engines' tolerances)
         if cid in guard:
             tol[:] = 1e-6 if kind == "Q" else 1e-8
+        # (a fixed start with |c gamma0| >= 750: the rounding of the transform is amplified by a factor of order 1e7, and
+        # where the density is zero to that accuracy the values are noise of order 1e-9 that differs with the platform's
+        # library, by up to 1.5e-9 on Windows; the same tolerances)
+        if not r["K"] and r["start"] == "fixed" and abs(np.ravel(r["c"])[0] * r["gamma0"]) >= 750:
+            tol[:] = 1e-6 if kind == "Q" else 1e-8
         if np.any(tol < 1e-9):
             worst[kind] = max(worst[kind], float(np.max(d[tol < 1e-9])))
         for k in np.nonzero(~(d <= tol))[0]:
