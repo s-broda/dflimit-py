@@ -56,6 +56,13 @@
 #define RAYTAU 0.35                 /* the Laguerre rule on the ray only where that ratio stays above RAYTAU */
 #define LAGMIN 6.0                  /* the ray by Gauss-Laguerre where lam u_m >= LAGMIN, by Gauss-Legendre panels below */
 #define NHMAX 512                   /* the rules in y at most NHMAX half periods */
+#define RAYFALL 0.2                 /* (rayE: the integrand's largest fall a unit of lam s for the Laguerre rule) */
+#define RAYLAGM 4.0                 /* (a fixed start: Laguerre only where lam |P/P'|/(1 + |g0^2 s N/P|) >= RAYLAGM at its nodes x <= 40) */
+#define RAYHF 4.0                   /* (a fixed start: the ray's panels at most RAYHF/lam wide) */
+#define RAYGROW 3.0                 /* (raynear, a fixed start: the integrand's log growing by more than RAYGROW along the ray) */
+#define TURNF 3.0                   /* (turncap: a fixed start's cap on the turn's step) */
+#define TURNHMIN 1e-5
+#define APANF 4.0                   /* (A's part by panels in y where A dies out within APANF times its rule's end) */
 #define NGC2 12                     /* points on the chirp's half periods merged into the rule for S (srule2) */
 #define DEH 0.125                   /* the step of the DE rule for the tails in y */
 #define QG 0.2
@@ -817,6 +824,11 @@ static void subpanel_data(const par_law *Q, pwork *W, int j0, double mid0, doubl
         W->Eb[g] = cdivr(cexp(le), zz);
     }
 }
+/* the reach of the closing-in about the peak in a panel [lo, hi] (pansplit, pansplitR): its width; with a fixed start, to the
+ * panel's far edge, so that no sub-panel is wider than its distance from z_c (the start's factor exp(g0^2 s N/P) has an
+ * essential singularity at the zero of P that makes the peak, which a panel at a distance of up to its own width from z_c did
+ * not see) (pkfar) */
+static inline double pkfar(const par_law *Q, double zc, double lo, double hi) { return Q->g02 != 0 ? dmax(hi - zc, zc - lo) : hi - lo; }
 /* the panel p split into sub-panels that close in geometrically (ratio 2) on zc from both sides down to dz/8; the data
  * interpolated from the panel's nodes (degree 15); about the peak on the monotone side (kind 0, zc > 0) of a panel where the
  * peak's root dominates, P's coefficients through that root, (1 - mu_1 s) R(s) with z^2 mu_1 and R interpolated (peakroots)
@@ -827,8 +839,8 @@ static cdouble pansplit(const par_law *Q, pwork *W, int p, double zc, double dz,
     int pkr = kind == 0 && zc > 0 && Q->pkok && Q->pkok[p - 1];
     dbuf *e = &W->sube; e->n = 0; dpush(e, lo); dpush(e, hi);
     if (zc > 0) {
-        double d = dz / PKD;
-        while (d < hi - lo) {
+        double d = dmax(dz / PKD, 1e-9 * (hi - lo));     /* (dz = 0 where the peak sits at the turn, c0 = 2c: the loop never ended) */
+        while (d < pkfar(Q, zc, lo, hi)) {
             if (zc - d > lo && zc - d < hi) dpush(e, zc - d);
             if (zc + d > lo && zc + d < hi) dpush(e, zc + d);
             d *= 2;
@@ -981,8 +993,8 @@ static cdouble pansplitR(const par_law *Q, pwork *W, int p, double zc, double dz
     const double *edges = Q->edges; double lo = edges[p - 1], hi = edges[p]; int r = Q->r, rr = Q->rr;
     dbuf *e = &W->sube; e->n = 0; dpush(e, lo); dpush(e, hi);
     if (zc > 0) {
-        double d = dz / PKD;
-        while (d < hi - lo) {
+        double d = dmax(dz / PKD, 1e-9 * (hi - lo));     /* (dz = 0 where the peak sits at the turn, c0 = 2c: the loop never ended) */
+        while (d < pkfar(Q, zc, lo, hi)) {
             if (zc - d > lo && zc - d < hi) dpush(e, zc - d);
             if (zc + d > lo && zc + d < hi) dpush(e, zc + d);
             d *= 2;
@@ -1014,7 +1026,7 @@ static cdouble turnpanelR(const par_law *Q, pwork *W, int p, double ct, double o
     double lo = Q->edges[p - 1], hi = Q->edges[p], hh = (hi - lo) / 2;
     int split = Q->lam * dmax(ucurv(kind, lo, ct, om), ucurv(kind, hi, ct, om)) * hh * hh / 2 > RESMAX;
     double dist = zc < lo ? lo - zc : zc > hi ? zc - hi : 0.0;
-    int peak = zc > 0 && dzc < (hi - lo) / PKW1 && dist < PKW2 * (hi - lo);
+    int peak = zc > 0 && (dzc < (hi - lo) / PKW1 || Q->g02 != 0) && dist < PKW2 * (hi - lo);
     if (split || peak) return pansplitR(Q, W, p, peak ? zc : -1.0, dzc, ct, om, sigma, prevR, kind);
     return pansumR(Q, W, Q->z, Q->E, Q->C, Q->N, NG * (p - 1), lo, hi, ct, om, sigma, prevR, kind, 0, 0, NULL);
 }
@@ -1030,6 +1042,21 @@ static double turnwidth(const par_law *Q, double cs, double zz0, double zm, doub
     double c2 = 2 * dmax(cs, 1e-300);
     return dmin(dmin(dmin(THMAX, sqrt(b1 / c2)), dmin(cbrt(b1 / 2), b2 / c2)), sqrt(b2 / 2));
 }
+/* a fixed start's cap on the turn's step in theta at th: TURNF |P/P'|/|g0^2 s N/P| (the scale on which exp(g0^2 s N/P) changes
+ * near a zero of P, as on the ray) in u, over |du/dth| = u_m |sin th|; INFINITY beyond the grid (turncap) */
+static double turncap(const par_law *Q, pwork *W, double um, double zm, int sigma, double th)
+{
+    int r = Q->r; cdouble *Cb = W->Cb, *Nb = W->Nb;
+    double u = um * (1 - cos(th)), z = zm * sin(th);
+    cdouble E = interpz(Q, z, Cb, Nb);
+    if (creal(E) == 0 && cimag(E) == 0) return INFINITY;
+    cdouble s = CPX(0.0, sigma * u);
+    cdouble Pv = Cb[r]; for (int m = r; m >= 1; m--) Pv = cadd(cmul(Pv, s), Cb[m - 1]);
+    cdouble Pd = cscale((double) r, Cb[r]); for (int m = r - 1; m >= 1; m--) Pd = cadd(cmul(Pd, s), cscale((double) m, Cb[m]));
+    cdouble Nv = Nb[r - 1]; for (int m = r - 1; m >= 1; m--) Nv = cadd(cmul(Nv, s), Nb[m - 1]);
+    double d = cabs(Pv) / dmax(cabs(Pd), 1e-300) / dmax(cabs(cdiv(cmul(cscale(Q->g02, s), Nv), Pv)), 1e-300);
+    return TURNF * d / dmax(um * fabs(sin(th)), 1e-300);
+}
 /* the turn, theta in [ta, tb] (u = u_m (1 - cos th), u - u* = -u* cos^2(th/2), du/u = cot(th/2) dth): to S (toA 0, with the -1
  * of the regularisation) or to A (demodulated); the peak above the unit root at thp, of width dthp (thetasumR) */
 static cdouble thetasumR(const par_law *Q, pwork *W, double om, double ct, int sigma, double ta, double tb, cdouble *prevR, int toA,
@@ -1044,6 +1071,10 @@ static cdouble thetasumR(const par_law *Q, pwork *W, double om, double ct, int s
     while (t0 < tb - 1e-15) {
         double h = turnwidth(Q, fabs(cos(t0)), zm * sin(t0), zm, um, dsc);
         if (thp > 0) h = dmin(h, dmax(dthp / PKD, t0 < thp ? (thp - t0) / 2 : t0 - thp));
+        if (fixed) {                                  /* (a fixed start: the scale of exp(g0^2 s N/P), turncap) */
+            h = dmin(h, dmax(turncap(Q, W, um, zm, sigma, t0), TURNHMIN));
+            h = dmin(h, dmax(turncap(Q, W, um, zm, sigma, dmin(t0 + h / 2, tb)), TURNHMIN));
+        }
         h = dmax(h, 1e-12); double t1 = dmin(tb, t0 + h);
         double hh = (t1 - t0) / 2, mid = (t0 + t1) / 2;
         double umid = um * (1 - cos(mid)), dmid = -us * sq(sin((M_PI - mid) / 2)), x8 = 0.0, x9 = 0.0;
@@ -1106,6 +1137,11 @@ static void thetasum2(const par_law *Q, pwork *W, double om, double ct, int sigm
     while (d0 < dc - 1e-15) {
         double h = turnwidth(Q, sin(d0), zm * cos(d0), zm, um, dsc);
         if (dp > 0) h = dmin(h, dmax(dthp / PKD, d0 < dp ? (dp - d0) / 2 : d0 - dp));
+        if (fixed) {                                  /* (a fixed start: the scale of exp(g0^2 s N/P) on both halves, turncap) */
+            double dd[2] = {d0, dmin(d0 + h / 2, dc)};
+            for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++)
+                h = dmin(h, dmax(turncap(Q, W, um, zm, sigma, j == 0 ? M_PI / 2 - dd[i] : M_PI / 2 + dd[i]), TURNHMIN));
+        }
         h = dmax(h, 1e-12); double d1 = dmin(dc, d0 + h); dpush(ed, d1); d0 = d1;
     }
     int npn = ed->n - 1;
@@ -1190,37 +1226,45 @@ static cdouble rayval(const par_law *Q, pwork *W, double s, double um, double zm
     cdouble iP = cinv(Pv), Rq = csq(iP);
     if (creal(cmul(Rq, conj(*prevR))) < 0) Rq = cneg(Rq);
     cdouble v = cmul(cscale(z, E), Rq);
-    if (g02 != 0) {
-        cdouble Nv = Nb[r - 1]; for (int m = r - 1; m >= 1; m--) Nv = cadd(cmul(Nv, sc), Nb[m - 1]);
-        v = cmul(v, cexp(cmul(cmul(cscale(g02, sc), Nv), iP)));
-    }
     *rel = cabs(Pv) / dmax(1.0, pow(cabs(sc), r) * cabs(Cb[r]));
     *dz = cabs(Pv) / dmax(cabs(Pd), 1e-300);
+    if (g02 != 0) {
+        cdouble Nv = Nb[r - 1]; for (int m = r - 1; m >= 1; m--) Nv = cadd(cmul(Nv, sc), Nb[m - 1]);
+        cdouble X = cmul(cmul(cscale(g02, sc), Nv), iP);
+        v = cmul(v, cexp(X));
+        *dz /= 1 + cabs(X);                          /* (exp(X) changes on the scale |P/P'|/(1 + |X|) near a zero of P: rayE) */
+    }
     if (sigma < 0) v = conj(v);
     *prevR = Rq;
     return cdiv(v, CPX(um, -s));
 }
 /* the ray: Et with E = e^{-i lam u_m} Et, Et = -i int_0^inf e^{-lam s} psi(u_m - i s) ds/(u_m - i s); sigma the sign of w on the
- * ray (-sg), prevR the branch of P^{-1/2} at the turn.  Gauss-Laguerre (32 points) where lam u_m >= LAGMIN and no zero of P
- * comes near (the ratio of rayval above RAYTAU); else panels of 16 Gauss-Legendre points from width min(u_m/4, 2/lam), doubling
- * but at most 3 |P/P'|, to where the integrand is below 1e-17 of its largest (rayE) */
+ * ray (-sg), prevR the branch of P^{-1/2} at the turn.  Gauss-Laguerre (32 points) where lam u_m >= LAGMIN, no zero of P comes
+ * near (the ratio of rayval above RAYTAU), the integrand falls by less than RAYFALL a unit of lam s from the first node to the
+ * fourth (the rule assumes it smooth on the scale 1/lam) and, with a fixed start, lam |P/P'|/(1 + |g0^2 s N/P|) >= RAYLAGM at
+ * the nodes x <= 40; else panels of 16 Gauss-Legendre points from width min(u_m/4, 2/lam), doubling but at most 3 |P/P'| (with
+ * a fixed start divided by 1 + |g0^2 s N/P| and at most RAYHF/lam), to where the integrand is below 1e-17 of its largest
+ * (rayE) */
 static cdouble rayE(const par_law *Q, pwork *W, double om, double ct, int sigma, cdouble prevR)
 {
     double lam = Q->lam, um = ct / (2 * om), zm2 = ct * ct / (4 * om), rel, dz;
     cdouble acc = DZERO, R = prevR; int out;
     if (lam * um >= LAGMIN) {
-        int near_ = 0;
+        int near_ = 0; double v1 = 0.0;
         for (int k = 0; k < 32; k++) {
             double s = GLX[k] / lam;
             cdouble v = rayval(Q, W, s, um, zm2, om, sigma, &R, &out, &rel, &dz);
             if (out) break;
             if (rel < RAYTAU) { near_ = 1; break; }
+            if (Q->g02 != 0 && GLX[k] <= 40 && lam * dz < RAYLAGM) { near_ = 1; break; }
+            if (k == 0) v1 = cabs(v);
+            if (k == 3 && cabs(v) < pow(RAYFALL, GLX[3] - GLX[0]) * v1) { near_ = 1; break; }
             acc = cadd(acc, cscale(GLW[k], v));
         }
         if (!near_) return cdivr(CPX(cimag(acc), -creal(acc)), lam);
         acc = DZERO; R = prevR;
     }
-    double a = 0.0, h = dmin(um / 4, 2 / lam), gmax = 0.0, smax = 40 / lam;
+    double a = 0.0, h = dmin(um / 4, 2 / lam), gmax = 0.0, smax = 40 / lam, hmax = Q->g02 != 0 ? RAYHF / lam : INFINITY;
     while (a < smax) {
         cdouble pan = DZERO; double pm = 0.0, dmn = INFINITY; out = 0;
         for (int g = 0; g < NG; g++) {
@@ -1232,7 +1276,7 @@ static cdouble rayE(const par_law *Q, pwork *W, double om, double ct, int sigma,
         }
         acc = cadd(acc, cscale(h / 2, pan)); gmax = dmax(gmax, pm);
         if (out || pm < 1e-17 * gmax) break;
-        a += h; h = dmin(2 * h, dmax(3 * dmn, 0.05));
+        a += h; h = dmin(dmin(2 * h, dmax(3 * dmn, 0.05)), hmax);
     }
     return CPX(cimag(acc), -creal(acc));
 }
@@ -1242,6 +1286,49 @@ static cdouble r0of(const par_law *Q, double sig, double u0)
     cdouble p = DONE;
     for (int k = 0; k < Q->r; k++) p = cmul(p, cinv(csq(csub(DONE, cmul(CPX(0.0, sig * u0), Q->mu0[k])))));
     return p;
+}
+/* the constant K of the peak above the unit root on the monotone side and stretch (iii), u_c = (c0 - K)/(sg om): K = c (cpk)
+ * for least squares detrending; with GLS detrending it is not c and is read from the data, K = Re(i sg z^2 mu_1(z_c)) at the
+ * peak itself (peakroots), by a few steps of the fixed point from K = c (peakK) */
+static double peakK(const par_law *Q, double om, int sg, double a)
+{
+    double K = Q->cpk;
+    if (!(Q->pkok && !isnan(Q->gls))) return K;
+    const double *edges = Q->edges; int np = Q->ne - 1;
+    for (int it = 0; it < 6; it++) {
+        double uc = (Q->c0 - K) / (sg * om), z2 = om * uc * uc + a * uc;
+        if (!(uc > 0 && z2 > 0)) return K;
+        double z = sqrt(z2);
+        if (!(z < edges[Q->ne - 1])) return K;
+        int p = iclamp(ssl(edges, Q->ne, z), 1, np);
+        if (!Q->pkok[p - 1]) return K;
+        int j0 = NG * (p - 1); double lo = edges[p - 1], hi = edges[p], x = (z - (lo + hi) / 2) / ((hi - lo) / 2), den = 0.0;
+        cdouble y = DZERO;
+        for (int h = 0; h < NG; h++) {
+            double dd = x - GX[h];
+            if (dd == 0) { y = Q->pkY[j0 + h]; den = 1.0; break; }
+            double w = BARYG[h] / dd; den += w; y = cadd(y, cscale(w, Q->pkY[j0 + h]));
+        }
+        double Kn = -sg * cimag(y) / den;           /* (Re(i sg y / den)) */
+        if (!(Kn > 0)) return K;
+        if (fabs(Kn - K) <= 1e-12 * K) return Kn;
+        K = Kn;
+    }
+    return K;
+}
+/* the scale of the peak above the unit root with a fixed start: its noncentral factor exp(g0^2 s N/P) has an essential
+ * singularity at the zero of P that makes the peak 1 + |g0^2 s N/P| times narrower at its centre; 1 without a fixed start;
+ * s = i sg u_c (the monotone side and stretch (iii)) (pkscale) */
+static double pkscale(const par_law *Q, pwork *W, double z, double uc, int sg)
+{
+    if (Q->g02 == 0) return 1.0;
+    int r = Q->r; cdouble *Cb = W->Cb, *Nb = W->Nb;
+    cdouble E = interpz(Q, z, Cb, Nb);
+    if (creal(E) == 0 && cimag(E) == 0) return 1.0;
+    cdouble s = CPX(0.0, sg * uc);
+    cdouble Pv = Cb[r]; for (int m = r; m >= 1; m--) Pv = cadd(cmul(Pv, s), Cb[m - 1]);
+    cdouble Nv = Nb[r - 1]; for (int m = r - 1; m >= 1; m--) Nv = cadd(cmul(Nv, s), Nb[m - 1]);
+    return 1 + cabs(cdiv(cmul(cscale(Q->g02, s), Nv), Pv));
 }
 /* Psi = S + e^{-i lam u*} A on the side where the parabola turns (ct = sg c0 > 0), by the split at the turn closed by the ray
  * (split 1: below the break of the table; the leaf that ends at the break asks for it there): (S, A); else (Psi, 0) (psid_ray) */
@@ -1322,8 +1409,9 @@ static void psid_ray(const par_law *Q, double L, int sg, pwork *W, int split, cd
     if (ext) A = cadd(A, cscale(eref / 4, te));
     double zcp = -1.0, dzc = 0.0;                     /* (iii), to A, with the peak above the unit root */
     if (Q->cpk > 0) {
-        double uc = (Q->c0 - Q->cpk) / (sg * om);
-        if (uc > us) { zcp = sqrt(om * uc * uc - ct * uc); double Rr = 2 * om * uc - ct; dzc = 2 * Q->Rt / fabs(Q->cpk - Q->c0) * Rr / (2 * zcp); }
+        double K = peakK(Q, om, sg, -ct);            /* (stretch (iii) has the monotone side's orientation: K as there) */
+        double uc = (Q->c0 - K) / (sg * om);
+        if (uc > us) { zcp = sqrt(om * uc * uc - ct * uc); double Rr = 2 * om * uc - ct; dzc = 2 * Q->Rt / fabs(K - Q->c0) * Rr / (2 * zcp) / pkscale(Q, W, zcp, uc, sg); }
     }
     prevR = r0of(Q, sg, us); p1 = ext ? pst : 1;
     if (pf > 0 && !(zcp > 0 && zcp < 2 * ef)) {
@@ -1344,10 +1432,30 @@ static int raynear(const par_law *Q, double L, int sg, pwork *W)
 {
     double om = exp(L), ct = sg * Q->c0, um = ct / (2 * om), zm2 = ct * ct / (4 * om), lam = Q->lam; int r = Q->r;
     if (sqrt(zm2) > Q->edges[Q->ne - 1]) return 0;
-    cdouble *Cb = W->Cb;
+    cdouble *Cb = W->Cb, *Nb = W->Nb;
+    if (Q->g02 != 0 && r > 0) {
+        /* (a fixed start: exp(g0^2 s N/P) has an essential singularity at a zero of P, which revives the integrand far beyond
+         * where |E z| e^{-lam s} is negligible (E carries the start's exp(g0^2 cf), at times e^-80) and as far as the Laguerre
+         * rule reaches (x_32/lam = 110/lam): so the whole reach is scanned for a zero of P near the ray and for the integrand
+         * growing above its value at the turn) */
+        double lv0 = 0.0;
+        for (int k = 0; k <= 180; k++) {
+            double s = 120 / lam * k / 180, z = sqrt(zm2 + om * s * s);
+            cdouble E = interpz(Q, z, Cb, Nb);
+            if (creal(E) == 0 && cimag(E) == 0) return 0;
+            cdouble sc = sg < 0 ? CPX(s, um) : CPX(s, -um);
+            cdouble Pv = Cb[r]; for (int m = r; m >= 1; m--) Pv = cadd(cmul(Pv, sc), Cb[m - 1]);
+            if (cabs(Pv) < BRK_TAU * dmax(1.0, pow(cabs(sc), r) * cabs(Cb[r]))) return 1;
+            cdouble Nv = Nb[r - 1]; for (int m = r - 1; m >= 1; m--) Nv = cadd(cmul(Nv, sc), Nb[m - 1]);
+            double lv = log(cabs(cscale(z, E))) - log(cabs(Pv)) / 2 + Q->g02 * creal(cdiv(cmul(sc, Nv), Pv)) - lam * s;
+            if (k == 0) lv0 = lv;
+            if (lv > lv0 + RAYGROW) return 1;
+        }
+        return 0;
+    }
     for (int k = 0; k <= 60; k++) {
         double s = 40 / lam * k / 60, z = sqrt(zm2 + om * s * s);
-        cdouble E = interpz(Q, z, Cb, W->Nb);
+        cdouble E = interpz(Q, z, Cb, Nb);
         if ((creal(E) == 0 && cimag(E) == 0) || cabs(cscale(z, E)) * exp(-lam * s) < 1e-17) return 0;
         cdouble sc = sg < 0 ? CPX(s, um) : CPX(s, -um);
         cdouble Pv = Cb[r]; for (int m = r; m >= 1; m--) Pv = cadd(cmul(Pv, sc), Cb[m - 1]);
@@ -1376,8 +1484,10 @@ static void psid(const par_law *Q, double L, int sg, pwork *W, cdouble *psio, cd
     if (a < 0) { const par_tab *T = Q->tabs[sg > 0 ? 0 : 1]; psid_ray(Q, L, sg, W, T ? L < T->lb : 1, psio, dpsio); return; }
     const double *edges = Q->edges; int np = Q->ne - 1, gs = Q->gsub;
     double Rf = radius(Q, om, a);
-    int pf = 0;
+    int pf = 0, nofp = Q->g02 != 0 && Q->cpk > 0;      /* (a fixed start above the unit root: neither the first panel nor the
+                                                          extrapolation near z = 0, the grid's panels summed to its first edge) */
     for (int p = 2; p <= np; p++) {
+        if (nofp) break;
         double e = edges[p];
         if (!(e < 1 && e <= Q->zm && e <= FPF * Rf)) break;
         if (!(Q->fslot[p - 1] > 0)) continue;
@@ -1387,7 +1497,7 @@ static void psid(const par_law *Q, double L, int sg, pwork *W, cdouble *psio, cd
     }
     int ext = 0, pstart = pf > 0 ? pf + 1 : 1;
     if (pf == 0) {
-        double zs = ZSF * Rf;
+        double zs = nofp ? 0.0 : ZSF * Rf;
         /* (a fixed start: also within the scale of its noncentral factor, exp(-i kappa g0^2 u) exp(g0^2 s N/P), about exp(i nu u)
          * near u = 0 with nu <= kappa g0^2 + g0^2 |N_1| (lam - 1/2 = kappa g0^2), which the radius from the roots mu_k does not
          * see: from |c g0| = 80 nu is 60 to 250 times mumax, and the fit of the octave was off by up to 2.5e-7) */
@@ -1402,9 +1512,11 @@ static void psid(const par_law *Q, double L, int sg, pwork *W, cdouble *psio, cd
     double eref = edges[pstart + gs - 1];
     double zc = -1.0, dzc = 0.0;
     if (Q->cpk > 0) {
-        double uc = (Q->c0 - Q->cpk) / (sg * om);
-        if (uc > 0) { zc = sqrt(om * uc * uc + a * uc); dzc = 2 * Q->Rt / fabs(Q->cpk - Q->c0) * (2 * om * uc + a) / (2 * zc); }
+        double K = peakK(Q, om, sg, a);
+        double uc = (Q->c0 - K) / (sg * om);
+        if (uc > 0) { zc = sqrt(om * uc * uc + a * uc); dzc = 2 * Q->Rt / fabs(K - Q->c0) * (2 * om * uc + a) / (2 * zc) / pkscale(Q, W, zc, uc, sg); }
     }
+    int fpk = Q->g02 != 0;                            /* (a fixed start: the peak split whatever its width) */
     cdouble psi = DZERO, dpsi = DZERO, te = DZERO, ted = DZERO, prevR = DONE, t1, t2, e1, e2;
     if (pf > 0) {
         int k = Q->fslot[pf - 1];
@@ -1417,7 +1529,7 @@ static void psid(const par_law *Q, double L, int sg, pwork *W, cdouble *psio, cd
         double dist = zc < lo ? lo - zc : zc > hi ? zc - hi : 0.0;
         double hh = (hi - lo) / 2, rt = sqrt(a * a + om * (lo + hi) * (lo + hi));
         int bigres = a > 0 && Q->lam * 2 * a * a / (rt * rt * rt) * hh * hh / 2 > RESMAX;
-        int peak = zc > 0 && dist < PKW2 * (hi - lo) && (dzc < (hi - lo) / PKW1 || (dzc < (hi - lo) / PKWM && Q->pkok && Q->pkok[p - 1]));
+        int peak = zc > 0 && dist < PKW2 * (hi - lo) && (dzc < (hi - lo) / PKW1 || fpk || (dzc < (hi - lo) / PKWM && Q->pkok && Q->pkok[p - 1]));
         if (!inref && (peak || bigres)) {
             t1 = pansplit(Q, W, p, peak ? zc : -1.0, dzc, a, om, sg, &prevR, 0, &t2);
             psi = cadd(psi, t1); dpsi = cadd(dpsi, t2);
@@ -1468,7 +1580,9 @@ static void chebder(const cdouble *c, int n, cdouble *d)
     for (int k = n - 2; k >= 1; k--) d[k - 1] = cadd(k + 1 < n ? d[k + 1] : DZERO, cscale(2.0 * k, c[k]));
     d[0] = cscale(0.5, d[0]);
 }
-static double tail3(const cdouble *c, int n) { return dmax(cabs(c[n - 1]), dmax(cabs(c[n - 2]), cabs(c[n - 3]))); }
+/* (Julia's max: NaN propagates, so that a table with NaN is not ok and trips the guard) */
+static inline double jmax(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : a > b ? a : b; }
+static double tail3(const cdouble *c, int n) { return jmax(cabs(c[n - 1]), jmax(cabs(c[n - 2]), cabs(c[n - 3]))); }
 /* (one leaf awaiting storage) */
 typedef struct { int j, n; double lo, w; cdouble cv[33], cd[33], cb[33]; } leafrec;
 typedef struct { int j; double lo, w; int dep; } pendrec;
@@ -1570,7 +1684,7 @@ static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs)
             leafrec *L = &acc[a]; if (L->j != j) continue;
             int n = L->n;
             int ok = tail3(L->cv, n) <= TTOL && tail3(L->cd, n) <= (turn ? TTOL : TTOLD) && (!turn || tail3(L->cb, n) <= TTOLD);
-            if (!ok) T->unres = dmax(T->unres, dmax(tail3(L->cv, n), dmax(tail3(L->cd, n), turn ? tail3(L->cb, n) : 0.0)));
+            if (!ok) T->unres = jmax(T->unres, jmax(tail3(L->cv, n), jmax(tail3(L->cd, n), turn ? tail3(L->cb, n) : 0.0)));
             const double *U = n == 9 ? UM9 : n == 17 ? UM17 : UM33; int mt = MTF * (n - 1) + 1;
             ipush(&T->off, T->V.n); ipush(&T->mt, mt);
             umul_push(&T->V, U, mt, n, L->cv);
@@ -1966,9 +2080,63 @@ static int aosc(const par_tab *T, double lqe, const par_yn *Y, double ybe)
 }
 /* the turning side away from x* (mode 2): whether A's tail is taken by the DE rule (ade); where not, the table extended to what
  * the rule with Euler's transformation reads (prefill makes the same decision first, so that the tables are filled serially) */
+/* A's part by Gauss panels in y (apanels) instead of the DE tail or the rule with Euler?  With a fixed start only (A of a zero
+ * or stationary start falls like a power of y and never dies out), where its break's image lies well inside the rule and, with
+ * the table built down to APANF times the rule's end, |A| at 9 points on [3, 4] times the end is below 1e-12 of its largest at
+ * 16 points geometric from the break's image to the end: far below the unit root with a large fixed start A turns fast past its
+ * break and then falls like e^{-b y^2}, which the Euler and DE tails (a chirp times a slowly varying amplitude) do not resolve
+ * (apanok) */
+static int apanok(par_law *Q, par_tab *T, double lqe, const par_yn *Y, double ybe, double hi)
+{
+    if (!(Q->g02 != 0 && Y->eps < ybe && ybe < 0.9 * Y->edges[Y->ne - 1])) return 0;
+    double ye = Y->edges[Y->ne - 1], amax = 0.0;
+    ensure(Q, T, lqe - 2 * log(APANF * ye) - 1e-9, hi);
+    for (int k = 1; k <= 16; k++) amax = jmax(amax, cabs(lookupA(T, lqe - 2 * log(ybe * pow(ye / ybe, k / 16.0)), 0)));
+    if (!(amax > 0)) return 0;
+    for (int k = 0; k <= 8; k++) if (cabs(lookupA(T, lqe - 2 * log(ye * (3 + k / 8.0)), 0)) > 1e-12 * amax) return 0;
+    return 1;
+}
+/* near x* (mode 1): A's part by panels in y with the chirp e^{i mu y^2} where A dies out, the end of the panels' reach (0: not,
+ * yrawA_near2 as before); as apanok in the variable y' = sqrt|mu| y, y_E = Y_E/sqrt(max(|mu|, 1e-4)) (apanok1) */
+static double apanok1(par_law *Q, par_tab *T, double lq, double mu, const par_yn *Y, double yb, double hi)
+{
+    if (Q->g02 == 0) return 0.0;
+    double ye = Y->edges[Y->ne - 1] / sqrt(dmax(fabs(mu), 1e-4)), amax = 0.0;
+    if (!(Y->eps < yb && yb < 0.9 * ye)) return 0.0;
+    ensure(Q, T, lq - 2 * log(APANF * ye) - 1e-9, hi);
+    for (int k = 1; k <= 16; k++) amax = jmax(amax, cabs(lookupA(T, lq - 2 * log(yb * pow(ye / yb, k / 16.0)), 0)));
+    if (!(amax > 0)) return 0.0;
+    for (int k = 0; k <= 8; k++) if (cabs(lookupA(T, lq - 2 * log(ye * (3 + k / 8.0)), 0)) > 1e-12 * amax) return 0.0;
+    return APANF * ye;
+}
+/* 2 int_{ya}^{yz} e^{i s y^2} A(lq - 2 log y) dy (A' + i B with der) by Gauss panels of 16 points, each at most a quarter of the
+ * chirp's half period (pi/(4 |s| y)) and a quarter of the table's leaf at its start wide; stops once |A| has stayed below 1e-12
+ * of its largest for three panels (beyond, A falls like e^{-b y^2}) (apanels) */
+static cdouble apanels(const par_tab *T, double lq, double s, int der, double ya, double yz)
+{
+    const grule *R = gaussn(16); cdouble acc = DZERO; double amax = 0.0, a = ya; int nq = 0;
+    while (a < yz) {
+        double L = lq - 2 * log(a), wl = 1.0;
+        if (LG0 <= L && L < LTOP) { int c = (int) floor((L - LG0) / WF) + 1; if (T->map[c - 1] != 0) wl = T->w.v[T->map[c - 1] - 1]; }
+        double h = dmin(dmin(M_PI / (4 * fabs(s) * dmax(a, 1.0)), a * wl / 4), yz - a), hh = h / 2, mid = a + hh, pm = 0.0;
+        cdouble t = DZERO;
+        for (int g = 0; g < R->n; g++) {
+            double y = mid + hh * R->x[g]; cdouble v = lookupA(T, lq - 2 * log(y), der);
+            t = cadd(t, cmul(cscale(R->w[g], cis_(s * y * y)), v)); pm = jmax(pm, cabs(v));
+        }
+        acc = cadd(acc, cscale(hh, t)); amax = jmax(amax, pm);
+        nq = pm < 1e-12 * amax ? nq + 1 : 0;
+        if (nq >= 3) break;
+        a += h;
+    }
+    return cscale(2, acc);
+}
+/* the turning side away from x* (mode 2), the part of A: 2 by panels (apanok), 1 by the DE tail, 0 by the rule with Euler, the
+ * table extended to what that rule reads (prefill makes the same decision first, so that the tables are filled serially) */
 static int adecide(par_law *Q, const yplan_t *P)
 {
     const par_yn *Y = P->Y; double ybe = exp((P->lqe - P->T->lb) / 2);
+    if (apanok(Q, P->T, P->lqe, Y, ybe, P->hi)) return 2;
     int ade = ybe < 0.9 * Y->edges[Y->ne - 1] && !aosc(P->T, P->lqe, Y, ybe);
     if (!ade) ensure(Q, P->T, P->lqe - Y->ylog[Y->n - 1] - 1e-9, P->hi);
     return ade;
@@ -1981,13 +2149,23 @@ static double yint(par_law *Q, double q, int sg, int der)
     if (P.mode == 0) J = yraw(P.T, P.lq, sg, der, 0, P.Y, INFINITY);
     else {
         const par_tab *T = P.T; double yb = exp((P.lq - T->lb) / 2);
-        int ade = P.mode == 2 ? adecide(Q, &P) : 0;   /* (before the S part, as in Julia: the table extended first) */
-        J = yb < 0.9 * P.YS->edges[P.YS->ne - 1] ? yheadtail(T, P.lq, sg, der, 0, P.YS, yb) : yraw(T, P.lq, sg, der, 0, P.YS, yb);
-        if (P.mode == 1) J = cadd(J, yrawA_near2(T, P.lq, P.mu, der, P.Y));
-        else {
-            double ybe = exp((P.lqe - T->lb) / 2); int se = P.mu >= 0 ? 1 : -1;
-            cdouble JA = ade ? yheadtail(T, P.lqe, se, der, 1, P.Y, ybe) : yraw(T, P.lqe, se, der, 1, P.Y, ybe);
-            J = cadd(J, cdivr(JA, sqrt(fabs(P.mu))));
+        if (P.mode == 2 && yb >= P.YS->edges[P.YS->ne - 1]) {
+            /* (S's rule ends before the break's image (nhfor): it integrates S = Psi as if there were no break, and A, which is
+             * zero up to the break, is left out with it; A's own rule, sized by its image sqrt|mu| y_b, may reach the break
+             * where S's does not, and A's part was then added without S's jump that cancels it) */
+            J = yraw(T, P.lq, sg, der, 0, P.YS, yb);
+        } else {
+            /* (the decisions for A's part first, as in Julia: the table extended before) */
+            double yz1 = P.mode == 1 ? apanok1(Q, P.T, P.lq, P.mu, P.Y, yb, P.hi) : 0.0;
+            int ade = P.mode == 2 ? adecide(Q, &P) : 0;
+            J = yb < 0.9 * P.YS->edges[P.YS->ne - 1] ? yheadtail(T, P.lq, sg, der, 0, P.YS, yb) : yraw(T, P.lq, sg, der, 0, P.YS, yb);
+            if (P.mode == 1) J = cadd(J, yz1 > 0 ? apanels(T, P.lq, P.mu, der, yb, yz1) : yrawA_near2(T, P.lq, P.mu, der, P.Y));
+            else {
+                double ybe = exp((P.lqe - T->lb) / 2); int se = P.mu >= 0 ? 1 : -1;
+                cdouble JA = ade == 1 ? yheadtail(T, P.lqe, se, der, 1, P.Y, ybe) : ade == 2 ? apanels(T, P.lqe, se, der, ybe, APANF * P.Y->edges[P.Y->ne - 1]) :
+                             yraw(T, P.lqe, se, der, 1, P.Y, ybe);
+                J = cadd(J, cdivr(JA, sqrt(fabs(P.mu))));
+            }
         }
     }
     return cimag(cmul(cis_(-sg * M_PI / 4), J)) / pow(M_PI, 1.5);
@@ -2029,7 +2207,7 @@ static void gapfit(par_law *Q)
     }
 }
 static int ingap(double q) { return fabs(q) < QG / 2; }
-static int unresolved(const par_law *Q, double q) { const par_tab *T = Q->tabs[side(q) > 0 ? 0 : 1]; return T && T->unres > UNRESMAX; }
+static int unresolved(const par_law *Q, double q) { const par_tab *T = Q->tabs[side(q) > 0 ? 0 : 1]; return T && !(T->unres <= UNRESMAX); }   /* (NaN trips it) */
 double par_unres(const par_law *Q, int sg) { const par_tab *T = Q->tabs[sg > 0 ? 0 : 1]; return T ? T->unres : 0.0; }
 
 /* the guard: a value the formula does not take (a table left unresolved beyond UNRESMAX), by a fixed rule from the old
@@ -2070,7 +2248,12 @@ static void prefill(par_law *Q, int n, const double *qs)
     for (int i = 0; i < n; i++) {
         double q = qs[i]; if (!isfinite(q)) continue;
         if (ingap(q)) { if (!Q->gapF) gapfit(Q); }
-        else { yplan_t P; yplan(Q, q, side(q), &P); ensure(Q, P.T, P.lo, P.hi); if (P.mode == 2) adecide(Q, &P); }
+        else {
+            yplan_t P; yplan(Q, q, side(q), &P); ensure(Q, P.T, P.lo, P.hi);
+            double yb = exp((P.lq - P.T->lb) / 2);   /* (as yint: what the panels near x*, the panels and the rule with Euler read) */
+            if (P.mode == 1) apanok1(Q, P.T, P.lq, P.mu, P.Y, yb, P.hi);
+            if (P.mode == 2 && !(yb >= P.YS->edges[P.YS->ne - 1])) adecide(Q, &P);
+        }
     }
 }
 typedef struct { par_law *Q; int kind; const double *q; double *out; } pv_ctx;

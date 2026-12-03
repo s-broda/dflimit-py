@@ -155,7 +155,7 @@ KW_DOC = """**kw
 
 PAR_NOTES_DOC = """The distribution function, density and quantiles are computed by the formula along parabolas, one method for
     every design, start, ``c`` and ``c0`` (see `ltratio_cdf`, Notes, "Method"): ``c`` must be at most 12 (every ``c``
-    of a volatility path; at most 3 with a fixed start, ``gamma0 != 0``) and at least -550; the laws built are kept in a cache (`empty_caches`), and a vector of points
+    of a volatility path; at most 4 with a fixed start, ``gamma0 != 0``) and at least -550; the laws built are kept in a cache (`empty_caches`), and a vector of points
     is spread over the threads. A normal component (``rho != 1``) is computed by the old general engine as before."""
 
 

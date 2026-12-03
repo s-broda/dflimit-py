@@ -18,8 +18,8 @@ paths with one c or one for each regime.
   DFLimit.jl to 1e-10 (quantiles to 1e-9 relative).
 - Breaking: the keywords `method` and `engine` are removed from these functions (a `ValueError` names them; with
   `rho != 1` they are still taken, by the previous engines), and `rule` is taken with `verified=True` only. A fixed
-  start (`g0`, `gamma0` not zero) with c > 3 is a `ValueError` (the table is not resolved there for a start of order
-  one, and the previous engines are not reliable). c > 12 is a
+  start (`g0`, `gamma0` not zero) with c > 4 is a `ValueError` (the tables of some designs fail beyond, and
+  the previous engines are not reliable). c > 12 is a
   `ValueError` (the previous engines went to 16 or 20 and were unreliable there). The quantile searches start at
   `x0=-1.5` and stop at `tol=1e-11`.
 - `verified=True` is a second evaluation by the previous checked engines, with a warning where the two differ by more
@@ -32,10 +32,18 @@ paths with one c or one for each regime.
   starts with |c g0| of 80 and more. Two rules on that side are corrected (near x* far below the unit root, off by
   5e-9 at c = -80, c0 = 2; the tail of the oscillating part with a fixed start far below the unit root, F off by 2e-5
   at g0 = 2, c = -60, c0 = 5). Every law with c0 = 0 and c <= 0 returns the values of before.
+- Nothing handed to the previous engines (3 December 2026, evening, as in DFLimit.jl and the C engine of
+  dflimit-matlab). The laws whose tables were left unresolved are computed by the formula: fixed starts far below the
+  unit root and above it, GLS detrending above it; each was a rule of quadrature. A fixed start is computed up to
+  c = 4 (3 before). Two corrections reach laws with a zero start: on the side on which the parabola turns with a large
+  c0 the two parts of the tabulated function could disagree on where the table breaks, in windows of about 1% of the
+  argument (no deterministic terms, c = 0, c0 = 15 was off by 1.5e-5 near its 1e-4 point, and not monotone there, in
+  the version of the afternoon of 3 December); and a NaN in a table now reaches the guard. Every other law with a zero
+  or a stationary start returns the values of before.
 - What still comes from the previous engines: a normal component (`rho != 1`), the other functions (`ltratio_mom`,
   `coef_*`, `adfmax_*`, `ltratio_region`, `ltratio_lincdf`, `power_envelope`, `pt_*`, `lm_*`, `mza_*`, `msb_*`), and
-  the few laws whose table is not resolved (the kind known: a fixed start of 3 with c0 not zero from
-  |c g0| = 180), with a warning that names the case. The previous functions
+  the few laws whose table is not resolved (found only within 1e-7 of zero for a fixed start with c0 = 0 and
+  |c g0| >= 750), with a warning that names the case. The previous functions
   remain, private, as `_ltratio_cdf_old`, `_ltratio_pdf_old`, `_ltratio_icdf_old`, `_dist_cdf_old`, `_dist_pdf_old`
   and `_dist_quantile_old`.
 - Eight laws are kept between calls (`empty_caches()` frees them), and a vector of arguments goes over the threads.

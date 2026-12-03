@@ -166,7 +166,7 @@ static int par_check(const char *fn, const dfl_design *D, double c, const dfl_de
     if (!(o->verified == 0 || o->verified == 1)) { snprintf(err, errlen, "%s: verified must be 0 or 1", fn); return 1; }
     if (!o->vol) {
         /* (the general engine's range above the unit root, gen_cmax: 10 with deterministic terms and a fixed start; no
-         * longer reached, as c <= 12 and a fixed start c <= 3 are checked above) */
+         * longer reached, as c <= 12 and a fixed start c <= DFL_PAR_CMAX_FIXED are checked above) */
         double cb = dfl_det_cmax(D, o->start, o->gamma0);
         if (c > cb) {
             snprintf(err, errlen, "%s at c = %g: the general engine computes up to c = %g for this design and start (%g without deterministic terms; with them %g, and %g with a fixed start; above, the roots of its transform are no longer resolved in double precision)",

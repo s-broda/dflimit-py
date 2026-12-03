@@ -12,7 +12,7 @@ exist in R, MATLAB and Julia).
 - `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`, `ltratio_mom`: the t-ratio, cases DK, DU, DT (zero or fixed start),
   SK, SU, ST (stationary start) and DG (GLS-detrended trend case), or any design; the distribution function, density
   and quantiles (and `dist_cdf`, `dist_pdf`, `dist_quantile`) by the form along parabolas of the lead paper's inversion
-  formula, one method for every case and design, ``c <= 12`` (``c <= 3`` with a fixed start; no keywords ``method`` or
+  formula, one method for every case and design, ``c <= 12`` (``c <= 4`` with a fixed start; no keywords ``method`` or
   ``engine``);
 - `coef_cdf`, `coef_icdf`, `coef_mom`: the coefficient statistic n(phi^ - phi0) (its density `coef_pdf` also takes a
   case code);

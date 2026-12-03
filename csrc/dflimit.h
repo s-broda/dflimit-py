@@ -584,11 +584,10 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  * or a c per regime (o->vol).  Since the breaking release of December 2026:
  *   - c (every c of the regimes) must be at most DFL_PAR_CMAX = 12 (beyond, the transform is not resolved in double
  *     precision) and at least -550; otherwise an error that says so.  With a fixed start (gamma0 != 0) every c must be
- *     at most DFL_PAR_CMAX_FIXED = 3: above it the method's table is left unresolved for gamma0 of order one (at c = 4
- *     from gamma0 = 1 with a linear trend, from gamma0 = 2 with an intercept or none; at c = 5 from gamma0 = 1), and the
- *     old engines, to which the guard would hand such values, are documented to 3e-6 only there and refuse some cases; at
- *     c <= 3 the tables are resolved for |gamma0| <= 2 (gamma0 = 3 at c = 2 to 3 still hands a few values on, with the
- *     warning).  A fixed start with gamma0 = 0 is the zero start.
+ *     at most DFL_PAR_CMAX_FIXED = 4 (3 before December 2026): up to it every law tried resolves, ten designs, gamma0 from 0.5
+ *     to 5 and c0 from -7 to c; at c = 4.5 and 5 some designs trip again and beyond c = 5 the tables of an intercept fail,
+ *     and the old engines, to which the guard would hand such values, are documented to 3e-6 only there and refuse some
+ *     cases.  A fixed start with gamma0 = 0 is the zero start.
  *   - There is no choice of method: o->method must be DFL_DET_AUTO (any other value is an error that says the option was
  *     removed); o->rule, o->phi, o->hfac (the rules of the old inversion on paths) apply to the check of verified = 1 only
  *     and are an error otherwise; o->n, o->ntail are an error.
@@ -608,7 +607,7 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  * a fixed start), and Inf is returned there.  The quantiles: a bracket by doubling steps from x0 (NaN: -1.5), then
  * Newton's method safeguarded by bisection to |dx| < tol (NaN or <= 0: 1e-11). */
 #define DFL_PAR_CMAX 12.0
-#define DFL_PAR_CMAX_FIXED 3.0
+#define DFL_PAR_CMAX_FIXED 4.0
 int dfl_det_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 /* the old function (before December 2026): the general engine's line integral or inversion on paths by o->method and the
  * rules, with its checks and its range of c (dfl_det_cmax); non-finite x as above.  The points of one call share the paths

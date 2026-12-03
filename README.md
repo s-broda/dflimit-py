@@ -95,11 +95,11 @@ Values come from the previous engines in three situations only. A normal compone
 functions of the package (the moments, the coefficient statistic, the ADFmax statistic, the regions, the linear form,
 the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections below
 still apply. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
-than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (the kind known: a fixed
-start of 3 with c0 not zero from |c g0| = 180, on the side on which the parabola turns), the
+than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (in a sweep of the package's range only at
+arguments within 1e-7 of zero for a fixed start with c0 = 0 and |c g0| of 750 and more), the
 value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
-error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 3: there the table is left unresolved for a start of order
-one, and the previous engines are documented to 3e-6 only and refuse some of the cases. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
+error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 4: beyond, the tables of some designs fail,
+and the previous engines are documented to 3e-6 only and refuse some of the cases. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
 `_ltratio_pdf_old`, `_ltratio_icdf_old` and `dflimit._general._dist_cdf_old`, `_dist_pdf_old`, `_dist_quantile_old`.
 
 ## The general engine

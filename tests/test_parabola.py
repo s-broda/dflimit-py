@@ -1,6 +1,6 @@
 """The t-ratio's distribution functions on the formula along parabolas (the C engine's dfl_par.c, a port of src/DFPar.jl
 of DFLimit.jl): the reference values of the Julia branch (ref/par_ref.txt, a subset of c/test/par_ref.txt of
-dflimit-matlab), the refusals above c = 12 and of a fixed start above c = 3, the removed keywords, verified=True, a vector c, the point x*, a vector of
+dflimit-matlab), the refusals above c = 12 and of a fixed start above c = 4, the removed keywords, verified=True, a vector c, the point x*, a vector of
 points against the scalar calls, and the cache of laws (test/parabola.jl of DFLimit.jl)."""
 import math
 import os
@@ -118,15 +118,15 @@ def test_refusal_above_12_and_the_removed_keywords():
     assert np.array_equal(ltratio_cdf(x, "DU", -5, rho=0.5, method="mixture"), ltratio_cdf_old(x, "DU", -5, rho=0.5, method="mixture"))
 
 
-def test_fixed_start_above_3_is_refused():
-    msg = "with a fixed start the distribution is computed for c <= 3"
-    for f in (lambda: dist_cdf(trend(0), -2, 3.5, start="fixed", gamma0=0.5), lambda: dist_pdf(trend(1), 0, 9, start="fixed", gamma0=-1),
-              lambda: dist_quantile(trend(-1), 0.5, 4, start="fixed", gamma0=2), lambda: ltratio_cdf(0, "DK", 5, g0=1),
-              lambda: ltratio_pdf(0, perron("C", 0.5), 6, g0=0.3), lambda: ltratio_icdf(0.05, "DT", 3.01, g0=1.5),
-              lambda: dist_cdf(trend(0), -2, [-2, 4], start="fixed", gamma0=1, vol=volpath([0.5], [1, 2]))):
+def test_fixed_start_above_4_is_refused():
+    msg = "with a fixed start the distribution is computed for c <= 4"
+    for f in (lambda: dist_cdf(trend(0), -2, 4.5, start="fixed", gamma0=0.5), lambda: dist_pdf(trend(1), 0, 9, start="fixed", gamma0=-1),
+              lambda: dist_quantile(trend(-1), 0.5, 4.5, start="fixed", gamma0=2), lambda: ltratio_cdf(0, "DK", 5, g0=1),
+              lambda: ltratio_pdf(0, perron("C", 0.5), 6, g0=0.3), lambda: ltratio_icdf(0.05, "DT", 4.01, g0=1.5),
+              lambda: dist_cdf(trend(0), -2, [-2, 5], start="fixed", gamma0=1, vol=volpath([0.5], [1, 2]))):
         with pytest.raises(ValueError, match=msg):
             f()
-    assert math.isfinite(ltratio_cdf(0.5, "DU", 3, g0=1.5))
+    assert math.isfinite(ltratio_cdf(0.5, "DU", 4, g0=1.5))
     x = np.array([-2.0, 0.5])
     assert np.array_equal(dist_cdf(trend(0), x, 9, start="fixed", gamma0=0), dist_cdf(trend(0), x, 9))
     # (the old functions keep their range; the old engine's own warning that it may be off by 1e-5 there is expected)
