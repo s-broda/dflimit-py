@@ -34,6 +34,8 @@ int par_law_neng(const par_law *Q);
 /* (checks) Psi and dPsi/dL at om = sg e^L directly (psid; on the turning side S and A); the grid's size; the table's
  * unresolved tail */
 void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
+/* (checks) the break L_b of the side sg's table (turnbreak; the table made if need be): INFINITY on the monotone side */
+double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
 double par_unres(const par_law *Q, int sg);
 #define PAR_NTHR 16

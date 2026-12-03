@@ -13,8 +13,8 @@ paths with one c or one for each regime.
 
 - Speed: the distribution function at 1,000 arguments takes 12 to 17 ms from scratch on one thread and 4 to 9 ms on
   four (cases DK, DU, DT, a break in level and slope), a single value 2 to 8 ms, 1,000 scalar calls on a cached law 10.5
-  ms; on the side on which the parabola turns back (c0 > 0 with x < 0, c0 < 0 with x > 0) the first value takes about
-  115 ms on one thread, more than the previous engines needed for a single value. The values agree with those of
+  ms; on the side on which the parabola turns back (c0 > 0 with x < 0, c0 < 0 with x > 0) the first value takes 5 to
+  9 ms on one thread (see below). The values agree with those of
   DFLimit.jl to 1e-10 (quantiles to 1e-9 relative).
 - Breaking: the keywords `method` and `engine` are removed from these functions (a `ValueError` names them; with
   `rho != 1` they are still taken, by the previous engines), and `rule` is taken with `verified=True` only. A fixed
@@ -24,10 +24,18 @@ paths with one c or one for each regime.
   `x0=-1.5` and stop at `tol=1e-11`.
 - `verified=True` is a second evaluation by the previous checked engines, with a warning where the two differ by more
   than 1e-9 and an error where those engines refuse the case.
+- The side on which the parabola turns (3 December 2026, as in DFLimit.jl and the C engine of dflimit-matlab): the
+  oscillating part of the tabulated function is separated by a ray from the turn of the parabola, in place of a smooth
+  window. A first value there takes 5 to 9 ms in the C engine on one thread (62 to 138 before) and a further value 6
+  to 9 microseconds (69 to 105). Laws that were handed to the previous engines and no longer are: c0 > c > 0; c0 just
+  below c above the unit root (c = 10 to 12 with c0 = c - 1, where the hand-over took 0.3 to 0.5 s a value); fixed
+  starts with |c g0| of 80 and more. Two rules on that side are corrected (near x* far below the unit root, off by
+  5e-9 at c = -80, c0 = 2; the tail of the oscillating part with a fixed start far below the unit root, F off by 2e-5
+  at g0 = 2, c = -60, c0 = 5). Every law with c0 = 0 and c <= 0 returns the values of before.
 - What still comes from the previous engines: a normal component (`rho != 1`), the other functions (`ltratio_mom`,
   `coef_*`, `adfmax_*`, `ltratio_region`, `ltratio_lincdf`, `power_envelope`, `pt_*`, `lm_*`, `mza_*`, `msb_*`), and
-  the few laws whose table is not resolved (some fixed starts with a large |c g0|; no
-  deterministic terms above the unit root with c0 near c), with a warning that names the case. The previous functions
+  the few laws whose table is not resolved (the kind known: a fixed start of 3 with c0 not zero from
+  |c g0| = 180), with a warning that names the case. The previous functions
   remain, private, as `_ltratio_cdf_old`, `_ltratio_pdf_old`, `_ltratio_icdf_old`, `_dist_cdf_old`, `_dist_pdf_old`
   and `_dist_quantile_old`.
 - Eight laws are kept between calls (`empty_caches()` frees them), and a vector of arguments goes over the threads.

@@ -85,8 +85,9 @@ then one integral of a fixed kernel. These functions take no `method` or `engine
 The distribution function at 1,000 arguments takes 12 to 17 ms from scratch on one thread and 4 to 9 ms on four (cases
 DK, DU, DT and a break in level and slope; an Apple M4 on mains power, 2 December 2026); a single value from scratch 2
 to 8 ms, and a further value of the same law about ten microseconds. On the side on which the parabola turns back
-(c0 > 0 with x < 0, c0 < 0 with x > 0) the first value takes about 115 ms on one thread and 33 ms on four, which is
-more than the previous engines needed for a single value. The last eight laws are kept, so that a loop of scalar calls
+(c0 > 0 with x < 0, c0 < 0 with x > 0) the oscillating part of the tabulated function is separated by a ray from the
+turn of the parabola, and the first value takes 5 to 9 ms in the C engine on one thread (3 December 2026; about 115 ms
+with the smooth window of the first version). The last eight laws are kept, so that a loop of scalar calls
 does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
 `x0 = -1.5` to `tol = 1e-11`.
 
@@ -94,8 +95,8 @@ Values come from the previous engines in three situations only. A normal compone
 functions of the package (the moments, the coefficient statistic, the ADFmax statistic, the regions, the linear form,
 the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections below
 still apply. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
-than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (some fixed
-starts with a large |c g0|, and no deterministic terms above the unit root with c0 near c), the
+than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (the kind known: a fixed
+start of 3 with c0 not zero from |c g0| = 180, on the side on which the parabola turns), the
 value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
 error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 3: there the table is left unresolved for a start of order
 one, and the previous engines are documented to 3e-6 only and refuse some of the cases. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
