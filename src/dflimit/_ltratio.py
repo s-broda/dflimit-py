@@ -107,8 +107,9 @@ vol : VolPath, optional
     `dist_cdf`.
 rho : float, default 1
     A normal component (1: none), the limit rho tau + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio (`cadf_c0`)
-    and of the predictive regression (`predictive_c0`), computed by the general engine (``method`` "auto", "lines" or
-    "mixture"): see `dist_cdf`."""
+    and of the predictive regression (`predictive_c0`), computed by the general engine (``method`` "auto", "shift",
+    "lines" or "mixture"; "auto" takes the shift of the argument wherever the formula along parabolas covers the law):
+    see `dist_cdf`."""
 
 
 PAR_METHOD_DOC = """\
@@ -165,8 +166,9 @@ vol : VolPath, optional
     than one regime): see `dist_cdf`.
 rho : float, default 1
     A normal component (1: none), the limit rho tau + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio (`cadf_c0`)
-    and of the predictive regression (`predictive_c0`), computed by the old general engine as before (the keyword
-    ``method`` "auto", "lines" or "mixture"): see `dist_cdf`.
+    and of the predictive regression (`predictive_c0`), through the old general engine's functions, whose keyword
+    ``method`` "auto" takes the formula along parabolas with the shift of the argument wherever it covers the law
+    ("shift", "lines" or "mixture" by name): see `dist_cdf`.
 **kw
     With ``rho != 1`` only: ``method`` and ``engine`` of the old engines. Without a normal component they were removed,
     and giving either raises a ``ValueError``."""
@@ -621,13 +623,13 @@ def ltratio_mom(p, cas, c=0, c0=0, g0=0, info=False, *, engine="auto", start=Non
 
 
 _EXT_METHODS = {"auto": 0, "single": 1, "line": 1, "double": 2, "conditional": 2, "contour": 3, "paths": 4, "lines": 8,
-                "mixture": 9}
-_EXT_METHOD_MSG = 'with vol or rho the method must be "auto", "paths" (vol), "lines" or "mixture" (rho)'
+                "mixture": 9, "shift": 10}
+_EXT_METHOD_MSG = 'with vol or rho the method must be "auto", "paths" (vol), "shift", "lines" or "mixture" (rho)'
 
 
 def ext_method(method):
     """The router's method with the extensions of the limit: 0 "auto", 1 "single" ("line"), 2 "double"
-    ("conditional"), 3 "contour", 4 "paths", 8 "lines", 9 "mixture" (the general engine refuses the classical
+    ("conditional"), 3 "contour", 4 "paths", 8 "lines", 9 "mixture", 10 "shift" (the general engine refuses the classical
     engine's representations)."""
     if not isinstance(method, str):
         raise TypeError(_EXT_METHOD_MSG)

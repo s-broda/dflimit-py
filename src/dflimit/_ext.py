@@ -35,10 +35,17 @@ rho : float, default 1
     t-ratio's limit tau_c0, the limit of the covariate-augmented t-ratio of Hansen (1995) at ``c0 = cadf_c0(c, rho, R)``
     and of the t-ratio of the slope in a predictive regression with a regressor local to unity at ``c0 =
     predictive_c0(c, rho, b)``. ``rho`` in [-1, 1]: 1 the t-ratio itself, 0 the standard normal law, a negative ``rho``
-    by the reflection; ``method`` "auto", "lines" (the inversion on two lines with the normal component in the kernel; a
-    zero or stationary start, c <= 0) or "mixture" (the normal average of the t-ratio's distribution function); "auto"
-    takes the lines for 0.1 <= rho^2 <= 0.99 with a zero or stationary start at c <= 0 and the mixture otherwise. Least
-    squares detrending and the one-step regression; not together with ``vol``."""
+    by the reflection; ``method`` "auto", "shift" (the formula along parabolas with the shift of the argument: the
+    parabolic transform of the limit is that of tau_c0 at (omega + i (1 - rho^2)/2)/rho^2 up to a real constant, so the
+    value at x is the formula along parabolas at x/rho with the transform on the line Im omega = (1 - rho^2)/(2 rho^2),
+    on which it is the Poisson average of the real-axis table that the law of tau_c0 holds; a first value costs the
+    law's tables, a further one microseconds), "lines" (the inversion on two lines with the normal component in the
+    kernel; a zero or stationary start, c <= 0) or "mixture" (the normal average of the t-ratio's distribution function
+    on the old engines); "auto" takes the shift of the argument wherever the formula along parabolas covers the law (c
+    from -550 to 12, to 4 with a fixed start, to -1e-4 with a stationary start; every ``rho``, ``c0`` and start), and
+    outside that range and with ``verified=True`` the rule of before: the lines for 0.1 <= rho^2 <= 0.99 with a zero or
+    stationary start at c <= 0, the mixture otherwise. Least squares detrending and the one-step regression; not
+    together with ``vol``."""
 
 
 class VolPath:

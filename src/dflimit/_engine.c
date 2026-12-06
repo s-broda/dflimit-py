@@ -324,8 +324,8 @@ static int vol_in(PyObject *vb, const dfl_vol **vol)
 }
 /* the options of the general engine: the tuple (c0, start, gamma0, gls, verified), (c0, start, gamma0, gls, verified,
  * method) or (c0, start, gamma0, gls, verified, method, rule), gls NaN for least squares, method 0 auto, 1 the line
- * integral with the explicit kernel, 2 the inversion on paths around the roots, 3 the inversion on two lines and 4 the
- * normal average with rho, rule the rule of one evaluation of the paths (DFL_RULE_*: 0 auto, 1 present, 2 thin, 3 inner,
+ * integral with the explicit kernel, 2 the inversion on paths around the roots, 3 the inversion on two lines, 4 the
+ * normal average and 5 the shift of the argument with rho, rule the rule of one evaluation of the paths (DFL_RULE_*: 0 auto, 1 present, 2 thin, 3 inner,
  * 4 outer, 5 fine, 6 finestep), then the extensions of the limit: rho (1 none) and the volatility path (vol_in; None) */
 static int detopts_in(PyObject *t, dfl_det_opts *o)
 {

@@ -77,8 +77,10 @@ def ltratio_region(bnd, cas="DK", c=0, info=False, *, engine="auto", start=None,
     The rule of ``engine="auto"`` is that of the C engine's router (``dfl_engine_region``, ``dfl_autoengine``): for case
     DK with a zero start the classical engine for the line and the weighted-average-power boundary (the line 2.9 times
     faster by it; the boundary of the weighted average its own), and for the parabola the general engine at c0 = 0 for
-    -20 <= c <= 0 (its line integral, 3.5 to 45 times faster than the classical region code's conditional integral),
-    the classical engine elsewhere; ``"v0"`` and ``"brks"`` always take the classical engine. A fixed start, other
+    -20 <= c <= 0 (faster than the classical region code's conditional integral), the classical engine elsewhere; the
+    general engine computes the parabola, the t-ratio's region, by the formula along parabolas (as `dist_cdf`, with its
+    range of c; by the inversion on paths or the line integral before December 2026) and the line by its contour
+    integral; ``"v0"`` and ``"brks"`` always take the classical engine. A fixed start, other
     designs, and ``engine="general"`` have the general engine (`region_prob`: the line and the parabola, without
     ``"v0"`` and ``"brks"``); with the general engine ``info`` gives ``err`` nan and ``status`` 0.
 

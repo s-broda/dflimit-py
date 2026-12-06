@@ -91,9 +91,9 @@ def _grule(rule):
         raise ValueError(_GRULE_MSG) from None
 
 
-_GMETHODS = {"auto": 0, "line": 1, "paths": 2, "lines": 3, "mixture": 4}
+_GMETHODS = {"auto": 0, "line": 1, "paths": 2, "lines": 3, "mixture": 4, "shift": 5}
 _GMETHOD_MSG = ('method must be "auto", "line" (the line integral with the explicit kernel) or "paths" (the inversion on '
-                'paths around the roots), with rho "lines" or "mixture"')
+                'paths around the roots), with rho "shift", "lines" or "mixture"')
 
 
 def _gmethod(method):
@@ -122,7 +122,8 @@ METHOD_DOC = """method : {"auto", "line", "paths"}, default "auto"
         ``c = 5.5`` the paths warn for a design beyond the classical cases and a fixed start with deterministic terms,
         where one evaluation may be off by more than 1e-5 in the upper tail. ``"line"`` raises ``ValueError`` with the
         reason where it does not cover the design, the start or the options (GLS detrending, a fixed start, a jump).
-        With ``rho`` the methods are "auto", "lines" and "mixture", with ``vol`` "auto" and "paths"."""
+        With ``rho`` the methods are "auto", "shift", "lines" and "mixture" ("auto" takes the shift of the argument,
+        the formula along parabolas, wherever it covers the law), with ``vol`` "auto" and "paths"."""
 
 RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "finestep"}, default "auto"
         The rule of one evaluation of the inversion on paths. ``"auto"`` takes by regions the outer hyperbola with 1.5
@@ -150,13 +151,14 @@ PAR_RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "
         inversion on paths."""
 
 KW_DOC = """**kw
-        With ``rho != 1`` only: ``method`` of the old general engine ("auto", "lines" or "mixture"). Without a normal
+        With ``rho != 1`` only: ``method`` of the old general engine ("auto", "shift", "lines" or "mixture"). Without a normal
         component it was removed, and giving it raises a ``ValueError``."""
 
 PAR_NOTES_DOC = """The distribution function, density and quantiles are computed by the formula along parabolas, one method for
     every design, start, ``c`` and ``c0`` (see `ltratio_cdf`, Notes, "Method"): ``c`` must be at most 12 (every ``c``
     of a volatility path; at most 4 with a fixed start, ``gamma0 != 0``) and at least -550; the laws built are kept in a cache (`empty_caches`), and a vector of points
-    is spread over the threads. A normal component (``rho != 1``) is computed by the old general engine as before."""
+    is spread over the threads. A normal component (``rho != 1``) goes through the old general engine's functions,
+    whose ``method`` "auto" takes the same formula with the shift of the argument wherever it covers the law."""
 
 
 _NOOPTS = (0.0, 0, 0.0, math.nan, 0)
@@ -853,7 +855,8 @@ def region_prob(D, bnd, c=0, *, start=None, gamma0=0, gls=None):
 
     The boundaries whose kernels the inversion on paths around the roots has in closed form: ``{"type": "line", "a":
     a, "b": b}`` (g(v) = b + a v, `lin_cdf`) and ``{"type": "parabola", "x": x, "c0": c0}`` (g(v) = x sqrt(v) + c0
-    v, the t-ratio, `dist_cdf`). The weighted-average-power boundary is the classical engine's (`ltratio_region`).
+    v, the t-ratio: `dist_cdf`, the formula along parabolas, with its range of c; the previous engines until December
+    2026). The weighted-average-power boundary is the classical engine's (`ltratio_region`).
 
     Parameters
     ----------
@@ -898,7 +901,7 @@ def region_prob(D, bnd, c=0, *, start=None, gamma0=0, gls=None):
     if t == "line":
         return lin_cdf(D, el("b"), el("a"), c, start=start, gamma0=gamma0, gls=gls)
     if t == "parabola":
-        return _dist_cdf_old(D, el("x"), c, c0=el("c0", 0), start=start, gamma0=gamma0, gls=gls)
+        return dist_cdf(D, el("x"), c, c0=el("c0", 0), start=start, gamma0=gamma0, gls=gls)   # (the formula along parabolas)
     if t in ("wap", "fun"):
         raise ValueError(f"region_prob: the boundary type {t} is not available by the general engine (its kernels are in "
                          "closed form for boundaries quadratic in sqrt(V) only); the type wap is the classical "
