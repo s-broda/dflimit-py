@@ -99,6 +99,76 @@ def test_reference_values_of_dflimit_jl():
     assert worst["F"] < 1e-10
 
 
+SREF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ref", "shift_ref.txt")
+
+
+def test_shift_reference_values_of_dflimit_jl():
+    """A normal component by the shift of the argument (ref/shift_ref.txt: 30 laws of rho tau_c0 + sqrt(1 - rho^2) Z, F
+    and f on 14 points and four quantiles), by dist_* with rho, whose method "auto" takes the shift on every one of them,
+    and by ltratio_* with the design: F within 1e-10, f within 1e-10 max(1, |f|), quantiles within 1e-9 max(1, |q|)."""
+    cases, vals, rho = {}, {}, {}
+    with open(SREF) as f:
+        for line in f:
+            if line.startswith("#"):
+                continue
+            s = line.split()
+            if s[0] == "C":
+                cases[s[1]] = dict(D=_design(s[2]), c=float(s[3]), c0=float(s[4]), start=STARTS[int(s[5])], gamma0=float(s[6]))
+            elif s[0] == "H":
+                rho[s[1]] = float(s[2])
+            elif s[0] in ("F", "f", "Q"):
+                vals.setdefault((s[1], s[0]), []).append((float(s[2]), float(s[3])))
+    worst = {"F": 0.0, "f": 0.0, "Q": 0.0}
+    bad = []
+    for (cid, kind), xv in vals.items():
+        r = cases[cid]
+        x = np.array([a for a, _ in xv]); v = np.array([b for _, b in xv])
+        kw = dict(c0=r["c0"], start=r["start"], gamma0=r["gamma0"], rho=rho[cid])
+        empty_caches()
+        a = (dist_quantile if kind == "Q" else dist_cdf if kind == "F" else dist_pdf)(r["D"], x, r["c"], **kw)
+        lf = {"F": ltratio_cdf, "f": ltratio_pdf, "Q": ltratio_icdf}[kind]
+        b = lf(x, r["D"], r["c"], r["c0"], r["gamma0"], start=r["start"], rho=rho[cid])
+        for out in (np.atleast_1d(a), np.atleast_1d(b)):
+            d = np.abs(out - v) / (1.0 if kind == "F" else np.maximum(1.0, np.abs(v)))
+            worst[kind] = max(worst[kind], float(np.max(d)))
+            for k in np.nonzero(~(d <= (1e-9 if kind == "Q" else 1e-10)))[0]:
+                bad.append((cid, kind, x[k], d[k]))
+    assert not bad, bad[:10]
+    assert worst["F"] < 1e-10
+
+
+def test_shift_rule_and_the_parabola_region():
+    """method "auto" takes the shift of the argument (the values of "shift" by name), a vector against the scalar calls,
+    the quantile, verified=True the rule of before (the lines here), "shift" refused outside the formula's range, the
+    reflection, small rho against the normal average; the parabola region on the formula."""
+    from dflimit import cadf_c0, ltratio_region
+    D = trend(1); c0 = cadf_c0(-10, 0.7); xs = np.linspace(-5, 2, 40)
+    Fa = dist_cdf(D, xs, -10, c0=c0, rho=0.7)
+    assert np.array_equal(Fa, dist_cdf(D, xs, -10, c0=c0, rho=0.7, method="shift"))
+    assert np.array_equal(Fa, np.array([dist_cdf(D, y, -10, c0=c0, rho=0.7) for y in xs]))
+    assert np.max(np.abs(Fa[::5] - dist_cdf(D, xs[::5], -10, c0=c0, rho=0.7, method="lines"))) < 1e-10
+    q = dist_quantile(D, 0.05, -10, c0=c0, rho=0.7)
+    assert abs(dist_cdf(D, q, -10, c0=c0, rho=0.7) - 0.05) < 1e-10
+    x3 = np.array([-3.0, -1.5, 0.5])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Fv = dist_cdf(trend(0), x3, -5, rho=0.7, verified=True)
+    assert np.array_equal(Fv, dist_cdf(trend(0), x3, -5, rho=0.7, method="lines"))
+    for f in (lambda: dist_cdf(trend(0), -2, 13, rho=0.5, method="shift"),
+              lambda: dist_cdf(trend(0), -2, 4.5, start="fixed", gamma0=1, rho=0.5, method="shift"),
+              lambda: dist_quantile(trend(0), 0.05, -1e-5, start="stationary", rho=0.5, method="shift")):
+        with pytest.raises(ValueError, match="method = 'shift'"):
+            f()
+    assert np.array_equal(ltratio_cdf(x3, "DU", -5, rho=0.5), ltratio_cdf(x3, "DU", -5, rho=0.5, method="shift"))
+    assert np.max(np.abs(dist_cdf(D, x3, -5, c0=2, rho=-0.7) - (1 - dist_cdf(D, -x3, -5, c0=2, rho=0.7)))) < 1e-15
+    assert np.max(np.abs(dist_cdf(trend(0), x3, 0, rho=0.01) - dist_cdf(trend(0), x3, 0, rho=0.01, method="mixture"))) < 1e-9
+    P1 = ltratio_region({"type": "parabola", "x": -3.0}, trend(0), -5)
+    assert P1 == dist_cdf(trend(0), -3.0, -5)
+    P2 = ltratio_region({"type": "parabola", "x": -1.0, "c0": 3.0}, trend(0), -5, start="stationary")
+    assert P2 == dist_cdf(trend(0), -1.0, -5, c0=3.0, start="stationary")
+    assert abs(P1 - dist_cdf_old(trend(0), -3.0, -5)) < 1e-10
+
+
 def test_refusal_above_12_and_the_removed_keywords():
     msg = "the distribution is computed for c <= 12"
     for f in (lambda: dist_cdf(trend(0), -2, 12.5), lambda: dist_pdf(trend(1), 0, 13, c0=13), lambda: dist_quantile(trend(-1), 0.5, 20),
