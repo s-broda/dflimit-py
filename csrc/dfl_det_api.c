@@ -327,7 +327,7 @@ int dfl_det_dist_old(int kind, const dfl_design *D, int n, const double *x, doub
     if (o->vol || o->rho != 1) return ext_dist(kind, D, n, x, c, o, out, err, errlen);
     /* (the methods of a normal component without one: the refusal and the message of DFLimit.jl, whose dist_cdf, dist_pdf
      * and dist_quantile take them for any other method than these three) */
-    if (o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE) { snprintf(err, errlen, "%s", DET_LINE_METHOD_MSG); return 1; }
+    if (o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE || o->method == DFL_DET_SHIFT) { snprintf(err, errlen, "%s", DET_LINE_METHOD_MSG); return 1; }
     if (check_common(D, c, o, kind == 2 ? "the t-ratio (dist_cdf)" : "the t-ratio (dist_pdf)", err, errlen)) return 1;
     if (o->rule < DFL_RULE_AUTO || o->rule > DFL_RULE_FINESTEP) { snprintf(err, errlen, "%s", DET_RULE_MSG); return 1; }
     dfl_prov *pv;
@@ -468,7 +468,7 @@ int dfl_det_quantile_old(const dfl_design *D, int n, const double *p, double c, 
         if (!(tol > 0)) tol = 1e-9;
         return ext_quantile(D, n, p, c, x0, tol, o, q, err, errlen);
     }
-    if (o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE) { snprintf(err, errlen, "%s", DET_LINE_METHOD_MSG); return 1; }   /* (as dfl_det_dist) */
+    if (o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE || o->method == DFL_DET_SHIFT) { snprintf(err, errlen, "%s", DET_LINE_METHOD_MSG); return 1; }   /* (as dfl_det_dist) */
     if (check_common(D, c, o, "the quantiles of the t-ratio (dist_quantile)", err, errlen)) return 1;
     for (int k = 0; k < n; k++) if (!(p[k] > 0 && p[k] < 1)) { snprintf(err, errlen, "dist_quantile: p must lie in (0, 1)"); return 1; }
     if (isnan(x0)) x0 = -2.0;
@@ -1166,7 +1166,9 @@ int dfl_det_region(const dfl_design *D, int type, const double *par, double c, c
         if (!isfinite(par[0])) { det_warn_clear(); snprintf(err, errlen, "region_prob: the slope a of the line must be a finite real scalar"); return 1; }
         return dfl_det_lin(2, D, 1, &par[1], par[0], c, o1, out, err, errlen);
     }
-    if (type == 2) { dfl_det_opts o = *o1; o.c0 = par[1]; return dfl_det_dist_old(2, D, 1, &par[0], c, &o, out, err, errlen); }
+    /* (the parabola is the t-ratio's region: the formula along parabolas, dfl_det_dist with its options; the old engines,
+     * dfl_det_dist_old, until December 2026) */
+    if (type == 2) { dfl_det_opts o = *o1; o.c0 = par[1]; return dfl_det_dist(2, D, 1, &par[0], c, &o, out, err, errlen); }
     if (type == 3 || type == 4) { snprintf(err, errlen, "region_prob: the boundary type %s is not available by the contour integral (its kernels are in closed form for boundaries quadratic in sqrt(V) only)", type == 3 ? "wap" : "fun"); return 1; }
     snprintf(err, errlen, "region_prob: unknown boundary type %d", type);
     return 1;

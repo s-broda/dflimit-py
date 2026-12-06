@@ -338,6 +338,7 @@ static int ext_method(int method)
     case DFL_METHOD_PATHS: return DFL_DET_PATHS;
     case DFL_METHOD_LINES: return DFL_DET_LINES;
     case DFL_METHOD_MIXTURE: return DFL_DET_MIXTURE;
+    case DFL_METHOD_SHIFT: return DFL_DET_SHIFT;
     default: return -1;          /* (a representation of the classical engine: the general engine's checks refuse it) */
     }
 }

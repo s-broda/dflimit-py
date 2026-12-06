@@ -50,12 +50,12 @@ static double erfinv_(double y)
     for (int it = 0; it < 3; it++) x -= (erf(x) - y) / (2 / sqrt(M_PI) * exp(-x * x));
     return x;
 }
-#define COV_METHOD_MSG "with rho != 1 the method must be 'auto', 'lines' (the inversion on two lines with the normal component in the kernel) or 'mixture' (the normal average of the t-ratio's distribution function)"
+#define COV_METHOD_MSG "with rho != 1 the method must be 'auto', 'shift' (the formula along parabolas with the shift of the argument), 'lines' (the inversion on two lines with the normal component in the kernel) or 'mixture' (the normal average of the t-ratio's distribution function on the old engines)"
 /* the checks of the arguments with rho (cov_args and the options that do not apply) */
 static int cov_args(const char *fn, const dfl_design *D, const dfl_det_opts *o, char *err, size_t errlen)
 {
     if (!(isfinite(o->rho) && o->rho >= -1 && o->rho <= 1)) { snprintf(err, errlen, "%s: rho must lie in [-1, 1]", fn); return 1; }
-    if (!(o->method == DFL_DET_AUTO || o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE)) { snprintf(err, errlen, "%s: " COV_METHOD_MSG, fn); return 1; }
+    if (!(o->method == DFL_DET_AUTO || o->method == DFL_DET_SHIFT || o->method == DFL_DET_LINES || o->method == DFL_DET_MIXTURE)) { snprintf(err, errlen, "%s: " COV_METHOD_MSG, fn); return 1; }
     if (!isnan(o->gls)) { snprintf(err, errlen, "%s: rho != 1 (a normal component: the covariate-augmented t-ratio, the predictive regression) is implemented for least squares detrending; GLS detrending (gls) is not supported with it", fn); return 1; }
     if (D->first) { snprintf(err, errlen, "%s: rho != 1 is implemented for the one-step regression; the statistic that detrends first (detrend_first) is not supported with it", fn); return 1; }
     if (o->n > 0 || o->ntail > 0) { snprintf(err, errlen, "%s: with rho != 1 the options %s do not apply", fn, o->n > 0 && o->ntail > 0 ? "n, ntail" : o->n > 0 ? "n" : "ntail"); return 1; }
@@ -63,10 +63,19 @@ static int cov_args(const char *fn, const dfl_design *D, const dfl_det_opts *o, 
     if (o->start < 0 || o->start > 2) { snprintf(err, errlen, "start must be zero (0), fixed (1) or stationary (2)"); return 1; }
     return 0;
 }
-/* the computation of method auto (cov_method): the lines for 0.1 <= rho^2 <= 0.99 with a zero or stationary start at c <= 0,
- * the normal average otherwise (near |rho| = 1 the kernel of the lines oscillates, its phase reaching x^2/(2 (1 - rho^2)),
- * and the mixture is the cheaper; the lines do not cover a fixed start or the vertical line above the unit root) */
-static int cov_method(const char *fn, int method, double rho, double c, int fixed, int *m, char *err, size_t errlen)
+/* the range of the shift of the argument: the formula's (c from -550 to DFL_PAR_CMAX, to DFL_PAR_CMAX_FIXED with a fixed
+ * start, c <= -1e-4 with a stationary start) (shift_covers) */
+#define SHIFT_CMIN (-550.0)
+static int shift_covers(double c, int fixed, int stat)
+{
+    return SHIFT_CMIN <= c && c <= (fixed ? DFL_PAR_CMAX_FIXED : DFL_PAR_CMAX) && !(stat && c > -1e-4);
+}
+/* the computation of method auto (cov_method): the shift of the argument wherever the formula along parabolas covers the law
+ * (shift_covers), for every rho, c0 and start; outside that range, and with verified = 1, the rule of before (the lines for
+ * 0.1 <= rho^2 <= 0.99 with a zero or stationary start at c <= 0, the mixture otherwise: near |rho| = 1 the kernel of the
+ * lines oscillates, its phase reaching x^2/(2 (1 - rho^2)), and the lines do not cover a fixed start or the vertical line
+ * above the unit root) */
+static int cov_method(const char *fn, int method, double rho, double c, int fixed, int verified, int stat, int *m, char *err, size_t errlen)
 {
     if (method == DFL_DET_LINES) {
         if (fixed) { snprintf(err, errlen, "%s: method = 'lines' (the inversion on two lines) needs a zero or a stationary start; method = 'mixture' covers a fixed start", fn); return 1; }
@@ -74,6 +83,15 @@ static int cov_method(const char *fn, int method, double rho, double c, int fixe
         *m = DFL_DET_LINES; return 0;
     }
     if (method == DFL_DET_MIXTURE) { *m = DFL_DET_MIXTURE; return 0; }
+    if (method == DFL_DET_SHIFT) {
+        if (!shift_covers(c, fixed, stat)) {
+            snprintf(err, errlen, "%s: method = 'shift' (the formula along parabolas with the shift of the argument) covers c from %g to %g, to %g with a fixed start (gamma0 != 0) and to -1e-4 with a stationary start; method = 'mixture' covers c = %g",
+                     fn, SHIFT_CMIN, DFL_PAR_CMAX, DFL_PAR_CMAX_FIXED, c);
+            return 1;
+        }
+        *m = DFL_DET_SHIFT; return 0;
+    }
+    if (!verified && shift_covers(c, fixed, stat)) { *m = DFL_DET_SHIFT; return 0; }
     *m = (fixed || c > 0 || !(0.1 <= rho * rho && rho * rho <= 0.99)) ? DFL_DET_MIXTURE : DFL_DET_LINES;
     return 0;
 }
@@ -168,10 +186,33 @@ static int mixture_both(const dfl_design *D, int nx, const double *x, double c, 
     free(first); dvec_free(&zs); dvec_free(&ws); free(q); free(Fq); free(qb); free(vb); free(ib);
     return rc;
 }
+/* F and f (either may be NULL: shift_vals) of T = rho tau_c0 + rb Z, 0 < rho < 1, at the finite points x by the shift of
+ * the argument (shift_both, shift_vals of DFDet.jl: the formula along parabolas at x/rho with the parabolic transform of
+ * tau_c0 on the line Im om = (1 - rho^2)/(2 rho^2), the Poisson average of the law's real-axis table; the law and its tables
+ * cached); where a real table is not resolved (a guard of the t-ratio's own functions) the normal average on the old
+ * engines instead, with a warning */
+static int shift_both(const dfl_design *D, int nx, const double *x, double c, double rho, double c0, int start, double g0, double *F, double *f, char *err, size_t errlen)
+{
+    int ok = 1;
+    if (det_par_shift(D, c, c0, start, g0, rho, nx, x, F, f, &ok, err, errlen)) return 1;
+    if (ok) return 0;
+    int st = start == DFL_START_FIXED && g0 == 0 ? DFL_START_ZERO : start;
+    char head[400]; int k = snprintf(head, sizeof head, "a normal component, a design of %d regressors on %d pieces, c = %g", D->K, D->np, c);
+    if (c0 != 0 && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c0 = %g", c0);
+    if (st != DFL_START_ZERO && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", start = %s", st == DFL_START_STAT ? "stationary" : "fixed");
+    if (st == DFL_START_FIXED && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gamma0 = %g", g0);
+    det_warn("%s, rho = %g: the formula along parabolas leaves the table of the t-ratio unresolved here, and the values are taken from the normal average on the old engines", head, rho);
+    double *F2 = malloc((nx + 1) * sizeof(double)), *f2 = malloc((nx + 1) * sizeof(double));
+    int rc = mixture_both(D, nx, x, c, rho, c0, start, g0, 0, NAN, F2, f2, err, errlen);
+    if (!rc) { if (F) memcpy(F, F2, nx * sizeof(double)); if (f) memcpy(f, f2, nx * sizeof(double)); }
+    free(F2); free(f2);
+    return rc;
+}
 /* F and f of T at the finite points x by the method m (cov_both) */
 static int cov_both(const dfl_design *D, int nx, const double *x, double c, double rho, double c0, int start, double g0, int m, int verified, double h,
                     double *F, double *f, char *err, size_t errlen)
 {
+    if (m == DFL_DET_SHIFT) return shift_both(D, nx, x, c, rho, c0, start, g0, F, f, err, errlen);
     if (m == DFL_DET_LINES) {
         det_path *CP = det_path_cached(D, NAN, start, g0, c, NAN, 1.0, err, errlen);
         if (!CP) return 1;
@@ -226,7 +267,7 @@ static int cov_dist_(int kind, const dfl_design *D, int n, const double *x, doub
     }
     if (!isfinite(c)) { snprintf(err, errlen, "c must be a finite real scalar"); return 1; }
     int fixed = o->start == DFL_START_FIXED && o->gamma0 != 0, m;
-    if (cov_method(fn, o->method, rho, c, fixed, &m, err, errlen)) return 1;
+    if (cov_method(fn, o->method, rho, c, fixed, o->verified, o->start == DFL_START_STAT, &m, err, errlen)) return 1;
     double *xf = malloc((n + 1) * sizeof(double)), *F = malloc((n + 1) * sizeof(double)), *f = malloc((n + 1) * sizeof(double));
     int *ix = malloc((n + 1) * sizeof(int)), nf = 0, rc = 0;
     for (int k = 0; k < n; k++) {
@@ -234,7 +275,9 @@ static int cov_dist_(int kind, const dfl_design *D, int n, const double *x, doub
         else out[k] = isnan(x[k]) ? NAN : x[k] > 0 ? (kind == 2 ? 1.0 : 0.0) : 0.0;
     }
     if (nf > 0) {
-        rc = o->verified ? cov_verified(D, nf, xf, c, rho, o->c0, o->start, o->gamma0, m, o->vtol, F, f, err, errlen)
+        /* (the shift of the argument without verified: F or f alone, two separate integrals on it) */
+        rc = (m == DFL_DET_SHIFT && !o->verified) ? shift_both(D, nf, xf, c, rho, o->c0, o->start, o->gamma0, kind == 2 ? F : NULL, kind == 2 ? NULL : f, err, errlen) :
+             o->verified ? cov_verified(D, nf, xf, c, rho, o->c0, o->start, o->gamma0, m, o->vtol, F, f, err, errlen)
                          : cov_both(D, nf, xf, c, rho, o->c0, o->start, o->gamma0, m, 0, NAN, F, f, err, errlen);
         if (!rc) for (int j = 0; j < nf; j++) out[ix[j]] = kind == 2 ? F[j] : f[j];
     }
@@ -273,7 +316,7 @@ static int cov_quantile1(const dfl_design *D, double p, double c, double x0, dou
     }
     if (!isfinite(c)) { snprintf(err, errlen, "c must be a finite real scalar"); return 1; }
     int m;
-    if (cov_method(fn, o->method, rho, c, o->start == DFL_START_FIXED && o->gamma0 != 0, &m, err, errlen)) return 1;
+    if (cov_method(fn, o->method, rho, c, o->start == DFL_START_FIXED && o->gamma0 != 0, 0, o->start == DFL_START_STAT, &m, err, errlen)) return 1;
     covq_ctx qc = {D, c, rho, o->c0, o->start, o->gamma0, m};
     double x = x0, F, f;
     for (int it = 0; it < 30; it++) {

@@ -16,6 +16,7 @@
 #include "dfl_det_int.h"
 
 typedef struct par_law par_law;
+typedef struct par_slaw par_slaw;    /* the law of rho tau_c0 + sqrt(1 - rho^2) Z on the shift of the argument (SQ of DFPar.jl) */
 /* the identity of a law: the design (copied), c (scalar, or the regimes' c with vol), c0, the start, gamma0, gls, vol */
 typedef struct {
     double c0; int start; double gamma0; double gls;
@@ -39,11 +40,31 @@ double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
 double par_unres(const par_law *Q, int sg);
 #define PAR_NTHR 16
+/* the references to a cached law (the cache's, and one for each shifted law built on it): released at the last */
+void par_law_retain(par_law *Q);
+void par_law_release(par_law *Q);
+
+/* a normal component by the shift of the argument (the end of dfl_par.c; the section "a normal component: the shift of the
+ * argument" of src/DFPar.jl): T = rho tau_c0 + sqrt(1 - rho^2) Z, 0 < rho < 1, is the formula along parabolas at q/rho
+ * with Psi on the line Im om = eta = (1 - rho^2)/(2 rho^2), there the Poisson average of the real-axis table of the law Q
+ * of tau_c0.  par_slaw_build fills Q's real tables on both sides (from max(LG0, log eta - 18) up) and makes the Poisson
+ * rules, taking a reference to Q (par_law_retain; par_slaw_free releases it); its shifted tables are filled lazily.  ok:
+ * Q's real tables resolved (unresolved of DFPar.jl; else the caller takes the normal average on the old engines).  The
+ * values (kind 2 F, 1 f) at n points, the vector over the threads from PAR_NTHR points after the tables are filled
+ * serially.  Call these with the lock of the cache held (dfl_par_api.c), as the law's own functions. */
+int par_slaw_build(par_law *Q, double rho, par_slaw **out, char *err, size_t errlen);
+void par_slaw_free(par_slaw *S);
+int par_slaw_ok(const par_slaw *S);
+void par_svalues(par_slaw *S, int kind, int n, const double *q, double *out);
+/* (checks) the shifted (Psi, dPsi/dL) at sg e^L + i eta (sval), and the counts of the shifted tables' evaluations */
+void par_sval(const par_slaw *S, int sg, double L, cdouble *v, cdouble *d);
+long par_slaw_nev(const par_slaw *S, int sg);
 
 /* the cache of laws (eight, behind one lock that an evaluation holds; dfl_det_empty_caches empties it) */
 void par_cache_clear(void);
 int par_cache_size(void);
 int par_cache_neng(const dfl_design *D, double c, const par_args_t *a);
+int par_scache_size(void);           /* the shifted laws cached (eight at most; dfl_det_empty_caches empties them too) */
 /* the core of the t-ratio functions with rho = 1 (dfl_par_api.c): the checks of a call (the removed method, the options of
  * the old inversion only with verified = 1, c <= DFL_PAR_CMAX, c >= -550, the start), the law from the cache, the values (or
  * the quantiles from x0, NaN: -1.5, to tol, NaN or <= 0: 1e-11), and with o->verified the check by the old engines; fn

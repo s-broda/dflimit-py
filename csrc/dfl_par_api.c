@@ -52,18 +52,25 @@ int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen
 }
 
 /* ---- the laws built (eight, the last used last), behind one lock that an evaluation holds: a law's tables are filled on
- * first use and are not safe to fill from two threads at once (the workers of one vector call only read them) ---- */
+ * first use and are not safe to fill from two threads at once (the workers of one vector call only read them).  The laws
+ * of a normal component on the shift of the argument (SLAWS of DFPar.jl: a law of the cache, its Poisson rules and shifted
+ * tables), eight as well, behind the same lock; a shifted law holds a reference to its law of tau_c0, so that the law
+ * stays alive when the cache of laws drops it (par_law_retain, par_law_release) ---- */
 #define NLAWS 8
 static dfl_lock_t LAWLOCK = DFL_LOCK_INIT;
 static par_law *LAWQ[NLAWS]; static unsigned long long LAWK[NLAWS]; static int NLAW = 0;
+static par_slaw *SLAWQ[NLAWS]; static unsigned long long SLAWK[NLAWS]; static int NSLAW = 0;
 void par_cache_clear(void)
 {
     dfl_lock(&LAWLOCK);
-    for (int i = 0; i < NLAW; i++) par_law_free(LAWQ[i]);
+    for (int i = 0; i < NSLAW; i++) par_slaw_free(SLAWQ[i]);
+    NSLAW = 0;
+    for (int i = 0; i < NLAW; i++) par_law_release(LAWQ[i]);
     NLAW = 0;
     dfl_unlock(&LAWLOCK);
 }
 int par_cache_size(void) { return NLAW; }
+int par_scache_size(void) { return NSLAW; }
 static unsigned long long law_key(const dfl_design *D, double c, const par_args_t *a);
 /* (for the tests) the guard's count of the cached law of (D, c, a), or -1 where it is not cached */
 int par_cache_neng(const dfl_design *D, double c, const par_args_t *a)
@@ -114,14 +121,57 @@ static int law_get(const dfl_design *D, double c, const par_args_t *a, par_law *
     }
     par_law *Q;
     if (par_law_build(D, c, a, &Q, err, errlen)) return 1;
+    par_law_retain(Q);                               /* (the cache's reference) */
     if (NLAW == NLAWS) {
-        par_law_free(LAWQ[0]);
+        par_law_release(LAWQ[0]);
         memmove(LAWQ, LAWQ + 1, (NLAWS - 1) * sizeof(par_law *)); memmove(LAWK, LAWK + 1, (NLAWS - 1) * sizeof(unsigned long long));
         NLAW--;
     }
     LAWQ[NLAW] = Q; LAWK[NLAW] = key; NLAW++;
     *out = Q;
     return 0;
+}
+
+/* the law of rho tau_c0 + rb Z (0 < rho < 1) on the shift of the argument from the cache, or built from the law of tau_c0
+ * (law_get; par_slaw of DFPar.jl; call with LAWLOCK held) */
+static int slaw_get(const dfl_design *D, double c, const par_args_t *a, double rho, par_slaw **out, char *err, size_t errlen)
+{
+    unsigned long long key = law_key(D, c, a);
+    { const unsigned char *b = (const unsigned char *) &rho; for (size_t i = 0; i < sizeof rho; i++) { key ^= b[i]; key *= 1099511628211ULL; } }
+    for (int i = 0; i < NSLAW; i++) if (SLAWK[i] == key) {
+        par_slaw *S = SLAWQ[i];
+        memmove(SLAWQ + i, SLAWQ + i + 1, (NSLAW - 1 - i) * sizeof(par_slaw *)); memmove(SLAWK + i, SLAWK + i + 1, (NSLAW - 1 - i) * sizeof(unsigned long long));
+        SLAWQ[NSLAW - 1] = S; SLAWK[NSLAW - 1] = key;
+        *out = S; return 0;
+    }
+    par_law *Q;
+    if (law_get(D, c, a, &Q, err, errlen)) return 1;
+    par_slaw *S;
+    if (par_slaw_build(Q, rho, &S, err, errlen)) return 1;
+    if (NSLAW == NLAWS) {
+        par_slaw_free(SLAWQ[0]);
+        memmove(SLAWQ, SLAWQ + 1, (NLAWS - 1) * sizeof(par_slaw *)); memmove(SLAWK, SLAWK + 1, (NLAWS - 1) * sizeof(unsigned long long));
+        NSLAW--;
+    }
+    SLAWQ[NSLAW] = S; SLAWK[NSLAW] = key; NSLAW++;
+    *out = S;
+    return 0;
+}
+/* F (and f, where not NULL) of T = rho tau_c0 + sqrt(1 - rho^2) Z, 0 < rho < 1, at the n finite points x by the shift of the
+ * argument (shift_vals of DFDet.jl; the shifted law cached; least squares detrending, no regimes): *ok = 0 where the law's
+ * real tables are not resolved, and nothing is computed (the caller takes the normal average on the old engines, with a
+ * warning).  The checks of the arguments are the caller's (dfl_det_ext.c) */
+int det_par_shift(const dfl_design *D, double c, double c0, int start, double gamma0, double rho, int n, const double *x, double *F, double *f, int *ok, char *err, size_t errlen)
+{
+    par_args_t a = {c0, start, gamma0, NAN, NULL};
+    dfl_lock(&LAWLOCK);
+    par_slaw *S; int rc = slaw_get(D, c, &a, rho, &S, err, errlen);
+    if (!rc) {
+        *ok = par_slaw_ok(S);
+        if (*ok) { if (F) par_svalues(S, 2, n, x, F); if (f) par_svalues(S, 1, n, x, f); }
+    }
+    dfl_unlock(&LAWLOCK);
+    return rc;
 }
 
 /* ---- the checks of a call (par_check, par_args, and those of the engine's model) ---- */

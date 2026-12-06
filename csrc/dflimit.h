@@ -550,13 +550,17 @@ int dfl_det_path_region(int fixed, int rank1, double c, double c0);
  * closed under differentiation, such as polynomial trends and an intercept with sines and cosines, the statistic that
  * detrends first for continuous designs that do not vanish at the origin; a zero or a stationary start; least squares
  * detrending); DFL_DET_PATHS the inversion on paths.  With a volatility path (vol) DFL_DET_AUTO and DFL_DET_PATHS (the
- * inversion on paths of the volatility transform); with rho != 1 DFL_DET_AUTO, DFL_DET_LINES (the inversion on two lines
- * with the normal component in the kernel) and DFL_DET_MIXTURE (the normal average of the t-ratio's distribution function) */
+ * inversion on paths of the volatility transform); with rho != 1 DFL_DET_AUTO, DFL_DET_SHIFT (the formula along parabolas
+ * with the shift of the argument, which DFL_DET_AUTO takes wherever the formula covers the law: c from -550 to
+ * DFL_PAR_CMAX, to DFL_PAR_CMAX_FIXED with a fixed start, to -1e-4 with a stationary start), DFL_DET_LINES (the inversion
+ * on two lines with the normal component in the kernel) and DFL_DET_MIXTURE (the normal average of the t-ratio's
+ * distribution function on the old engines) */
 #define DFL_DET_AUTO 0
 #define DFL_DET_LINE 1
 #define DFL_DET_PATHS 2
 #define DFL_DET_LINES 3
 #define DFL_DET_MIXTURE 4
+#define DFL_DET_SHIFT 5
 void dfl_det_defaults(dfl_det_opts *o);
 /* the largest c at which the general engine computes: DFL_DET_CMAX0 = 20 without deterministic terms (K = 0), with any
  * start; with them DFL_DET_CMAX = 16, and DFL_DET_CMAX_FIXED = 10 with a fixed start (dfl_det_cmax); above, every function
@@ -601,7 +605,11 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     the case.
  *   - The laws built are kept in a cache of eight (dfl_det_empty_caches empties it), behind a lock that an evaluation
  *     holds; a vector of PAR_NTHR = 16 points or more is spread over the threads (dfl_nworkers).
- *   - o->rho != 1 (a normal component) is computed as before, by dfl_det_dist_old and dfl_det_quantile_old with every option.
+ *   - o->rho != 1 (a normal component) goes through dfl_det_dist_old and dfl_det_quantile_old with every option, whose
+ *     method DFL_DET_AUTO takes the same formula with the shift of the argument (since December 6, 2026): the value at x/rho
+ *     with the parabolic transform on the line Im om = (1 - rho^2)/(2 rho^2), the Poisson average of the law's real-axis
+ *     table (the shifted laws cached as the laws are); with verified = 1, rho = -1 and c outside the formula's range the
+ *     old engines as before (below).
  * Non-finite x: 0 at -Inf, 1 (cdf) or 0 (density) at Inf, NaN at NaN.  With a numerator of rank one (no deterministic
  * terms, GLS detrending) and c0 > 0 the density is infinite at x* = -2 sqrt(lam c0) (lam = 1/2, or (1 + gamma0^2)/2 with
  * a fixed start), and Inf is returned there.  The quantiles: a bracket by doubling steps from x0 (NaN: -1.5), then
@@ -653,7 +661,9 @@ int dfl_det_power_envelope(const dfl_design *D, int n, const double *cs, double 
 /* ADFmax: distribution function (kind 2), density (kind 1), quantile from x0 (adfmax_cdf, adfmax_pdf, adfmax_quantile) */
 int dfl_det_adfmax(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 int dfl_det_adfmax_quantile(const dfl_design *D, double p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
-/* P{U <= g(V)}: type 1 the line g(v) = par[1] + par[0] v, type 2 the parabola par[0] sqrt(v) + par[1] v (region_prob) */
+/* P{U <= g(V)}: type 1 the line g(v) = par[1] + par[0] v, type 2 the parabola par[0] sqrt(v) + par[1] v (region_prob); the
+ * parabola is the t-ratio's region, computed since December 6, 2026 by dfl_det_dist (the formula along parabolas, with its
+ * options and range of c) at x = par[0], c0 = par[1], the line by the old engines (dfl_det_lin) */
 int dfl_det_region(const dfl_design *D, int type, const double *par, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 /* the companions: the point-optimal statistic against cbar and its envelope (pt_cdf, pt_pdf, pt_quantile, pt_power,
  * pt_envelope; zero start; by default the single inversion of Bao and Kan up to c = DFL_PT_INV_CMAX, the inversion of
@@ -692,8 +702,19 @@ int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, do
  * one evaluation and verified as without it).  A normal component (o->rho): the limit
  * rho tau_c0 + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio of Hansen (1995) at c0 = dfl_cadf_c0(c, rho, R) and
  * of the t-ratio of the slope in a predictive regression with a regressor local to unity at c0 = dfl_predictive_c0(c,
- * rho, b) (least squares detrending, the one-step regression; method DFL_DET_AUTO, DFL_DET_LINES or DFL_DET_MIXTURE;
- * negative rho by the reflection, rho = 0 the normal law).  The two are not implemented together. */
+ * rho, b) (least squares detrending, the one-step regression; method DFL_DET_AUTO, DFL_DET_SHIFT, DFL_DET_LINES or
+ * DFL_DET_MIXTURE; negative rho by the reflection, rho = 0 the normal law).  The two are not implemented together.
+ * The computations of a normal component: the shift of the argument (DFL_DET_SHIFT, the default since December 6, 2026):
+ * the parabolic transform of rho tau_c0 + sqrt(1 - rho^2) Z is that of tau_c0 at (om + i (1 - rho^2)/2)/rho^2 up to a real
+ * constant, so the value at x is the formula along parabolas at x/rho with the transform on the line Im om = (1 - rho^2)/
+ * (2 rho^2), on which it is the Poisson average of the real-axis transform that the law of tau_c0 tabulates (dfl_par.c; a
+ * first value costs the law's tables and the shifted ones, a further one microseconds; where a real table is not resolved,
+ * the normal average on the old engines with a warning); DFL_DET_AUTO takes it wherever the formula covers the law (c from
+ * -550 to 12, to 4 with a fixed start, to -1e-4 with a stationary start; every rho, c0 and start), and outside that range
+ * and with verified = 1 the rule of before: the inversion on two lines (DFL_DET_LINES) for 0.1 <= rho^2 <= 0.99 with a zero
+ * or stationary start at c <= 0, the normal average on the old engines (DFL_DET_MIXTURE) otherwise.  verified = 1 computes
+ * the other route as well and returns the normal average on the checked distribution function, with a warning, where the
+ * two differ by more than vtol. */
 /* the checks of a volatility path (volpath): 0, or 1 with the message in err */
 int dfl_vol_check(const dfl_vol *v, char *err, size_t errlen);
 /* The transform under regimes (src/DFDet_vol.jl, src/DFDet_step.jl): below DFL_STEP_MIN regimes the model that carries the
@@ -790,11 +811,13 @@ int dfl_engine_icdf_old(int n, const double *p, const dfl_spec *S, double c, dou
 /* the same with the extensions of the limit (ltratio_cdf, ltratio_pdf, ltratio_icdf with vol and rho; ext_dist, ext_icdf of
  * merged.jl): vol (NULL: none) a volatility path, rho a normal component (1: none); with either the general engine computes
  * (dfl_det_dist, dfl_det_quantile with o->vol, o->rho) the case or design of S, engine classical is refused, and method is 0
- * automatic, 1 (the line integral, refused with either), DFL_METHOD_PATHS, DFL_METHOD_LINES or DFL_METHOD_MIXTURE (the methods
- * of rho); the quantiles start at the normal approximation from the moments of the t-ratio (at the mean of the c of the
- * regimes; with rho those of rho tau + sqrt(1 - rho^2) Z).  Without vol and rho the functions above. */
+ * automatic, 1 (the line integral, refused with either), DFL_METHOD_PATHS, DFL_METHOD_SHIFT, DFL_METHOD_LINES or
+ * DFL_METHOD_MIXTURE (the methods of rho: DFL_DET_SHIFT, DFL_DET_LINES, DFL_DET_MIXTURE); the quantiles start at the normal
+ * approximation from the moments of the t-ratio (at the mean of the c of the regimes; with rho those of
+ * rho tau + sqrt(1 - rho^2) Z).  Without vol and rho the functions above. */
 #define DFL_METHOD_LINES 8
 #define DFL_METHOD_MIXTURE 9
+#define DFL_METHOD_SHIFT 10
 int dfl_engine_dist_ext(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified,
                         const dfl_vol *vol, double rho, double *out, char *err, size_t errlen);
 int dfl_engine_icdf_ext(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol,

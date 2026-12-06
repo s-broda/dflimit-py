@@ -106,7 +106,7 @@ static void legendre(int n, double x, double *p)
 }
 static double GX[NG], GW[NG], PLR[NG][NG], PLI[NG][NG], BARYG[NG];   /* PLR[n][g]: (2n+1) Re(i^n) P_n(x_g) */
 static double XW1[NG], XW2[2 * NG], XW4[4 * NG], XW6[6 * NG];
-static double GA8X[8], GA8W[8];
+static double GA8X[8], GA8W[8], SGX12[12], SGW12[12];   /* (SGW12: the window of the shift of the argument) */
 /* the integral over [0, e/2] of the degree-d Legendre fit (L2 on [e/2, e]) of the values at the nodes of the gsub panels
  * of ratio 2^(1/gsub) that make up [e/2, e], in the variable of [e/2, e] (so times e/4); z = 0 is xi = -3 (extweights) */
 static void extweights(int gsub, int d, double *w)
@@ -314,7 +314,7 @@ static void par_init(void)
             BARYG[g] = 1 / pr;
         }
         extweights(1, DEXT, XW1); extweights(2, DEXT, XW2); extweights(4, DEXT, XW4); extweights(6, DEXT, XW6);
-        gauss(8, GA8X, GA8W);
+        gauss(8, GA8X, GA8W); gauss(12, SGX12, SGW12);
         for (int k = 0; k < 33; k++) CCX[k] = -cos(M_PI * k / 32);
         ccdata(9, CC9); ccdata(17, CC17); ccdata(33, CC33);
         UM9 = umat(9, MTF * 8 + 1); UM17 = umat(17, MTF * 16 + 1); UM33 = umat(33, MTF * 32 + 1);
@@ -398,6 +398,7 @@ struct par_law {
     int *fslot;                       /* panel p (Julia's number, at p - 1): its first-panel rule's slot (from 1), 0 none */
     int nf; double *fz; cdouble *fE, *fC, *fN;
     int neng;
+    int refs;                         /* the holders of a cached law: the cache, the shifted laws built on it (par_law_retain) */
     cdouble *mu0;
     double cmin;
     cdouble *pkY, *pkR; char *pkok;   /* the peak's root at the nodes: z^2 mu_1, R = P/(1 - mu_1 s) (r x nz), panel ok (peakroots; NULL: none) */
@@ -1586,7 +1587,8 @@ static double tail3(const cdouble *c, int n) { return jmax(cabs(c[n - 1]), jmax(
 /* (one leaf awaiting storage) */
 typedef struct { int j, n; double lo, w; cdouble cv[33], cd[33], cb[33]; } leafrec;
 typedef struct { int j; double lo, w; int dep; } pendrec;
-typedef struct { const par_law *Q; const par_tab *T; int sg; int N; const int *ti, *tk; const pendrec *pend; cdouble *vs, *ds; int nch; } bb_ctx;
+typedef struct { const par_law *Q; const par_tab *T; int sg; int N; const int *ti, *tk; const pendrec *pend; cdouble *vs, *ds; int nch; const par_slaw *S; } bb_ctx;
+static void sval(const par_slaw *S, int sg, double L, cdouble *v, cdouble *d);
 /* Psi and dPsi/dL (S and A on the turning side) at the point x of [-1, 1] of the leaf [lo, lo + w]; on the turning side the ray
  * split where the leaf lies below the break (also at its upper end, the break itself) (leafval) */
 static void bb_body(int ch, void *v)
@@ -1595,7 +1597,8 @@ static void bb_body(int ch, void *v)
     for (int q = ch; q < b->N; q += b->nch) {
         int i = b->ti[q], k = b->tk[q]; const pendrec *pr = &b->pend[i];
         double L = pr->lo + pr->w * (CCX[k] + 1) / 2;
-        if (b->T->turn) psid_ray(b->Q, L, b->sg, W, pr->lo + pr->w <= b->T->lb * (1 + 1e-14) + 1e-12, &b->vs[33 * i + k], &b->ds[33 * i + k]);
+        if (b->S) sval(b->S, b->sg, L, &b->vs[33 * i + k], &b->ds[33 * i + k]);   /* (a shifted table: sbuild!) */
+        else if (b->T->turn) psid_ray(b->Q, L, b->sg, W, pr->lo + pr->w <= b->T->lb * (1 + 1e-14) + 1e-12, &b->vs[33 * i + k], &b->ds[33 * i + k]);
         else psid(b->Q, L, b->sg, W, &b->vs[33 * i + k], &b->ds[33 * i + k]);
     }
     pwork_free(W);
@@ -1610,8 +1613,9 @@ static void umul_push(cvec *dst, const double *U, int mt, int n, const cdouble *
 }
 /* fill the bases bs of the table: the leaves of all of them level by level (a leaf's 9 points, then 8 and 16 more where the
  * Chebyshev tail is not small, then its halves), the values of Psi of a level spread over the threads; the leaves stored
- * base by base in the order of the serial fill (buildbases!) */
-static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs)
+ * base by base in the order of the serial fill (buildbases!).  With S the shifted table of a normal component (sbuild!:
+ * the same leaves and tolerances as the monotone side, its values from sval) */
+static void buildbases_s(par_law *Q, par_tab *T, int nbs, const int *bs, const par_slaw *S)
 {
     if (nbs == 0) return;
     int nt = dfl_nworkers(), sg = T->sg, turn = T->turn; double ct = sg * Q->c0;
@@ -1643,7 +1647,7 @@ static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs)
             const double *CC = lev == 0 ? CC9 : lev == 1 ? CC17 : CC33;
             int N = ntodo * nk, *ti = malloc(N * sizeof(int)), *tk = malloc(N * sizeof(int));
             for (int a = 0, q = 0; a < ntodo; a++) for (int b = 0; b < nk; b++, q++) { ti[q] = todo[a]; tk[q] = ks[b]; }
-            bb_ctx bc = {Q, T, sg, N, ti, tk, pend, vs, ds, 1};
+            bb_ctx bc = {Q, T, sg, N, ti, tk, pend, vs, ds, 1, S};
             if (nt == 1 || N < 2 * nt) bb_body(0, &bc);
             else { bc.nch = 2 * nt; dfl_parfor(bc.nch, bb_body, &bc); }
             nev += N;
@@ -1705,6 +1709,7 @@ static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs)
     }
     free(acc);
 }
+static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs) { buildbases_s(Q, T, nbs, bs, NULL); }
 /* the quintic interpolation of the uniform table tb (one of T's arrays) at L (interp6) */
 static inline cdouble interp6(const par_tab *T, const cdouble *tb, double L)
 {
@@ -2442,3 +2447,374 @@ void par_law_ident(const par_law *Q, const dfl_design **D, double *c, int *start
 }
 void par_law_count(par_law *Q) { Q->neng++; }
 double par_law_c0(const par_law *Q) { return Q->c0; }
+void par_law_retain(par_law *Q) { Q->refs++; }
+void par_law_release(par_law *Q) { if (Q && --Q->refs <= 0) par_law_free(Q); }
+
+/* ------------------------------------------------------------------ a normal component: the shift of the argument ---- */
+/* T = rho tau_c0 + rb Z (0 < rho < 1, rb = sqrt(1 - rho^2), Z standard normal and independent of (U, V)) is X_T/sqrt(V) with
+ * X_T = rho (U - c0 V) + rb Z sqrt(V), whose joint characteristic function with V is
+ *     phi_T(u, w) = M(i rho u, i (w - rho c0 u) - rb^2 u^2/2).
+ * With u' = rho u its parabolic transform is that of tau_c0 at the shifted argument (om + i rb^2/2)/rho^2, less log rho (a
+ * real constant, which the imaginary part of the formula does not see; the shift of the argument):
+ *     P(T <= q) = the formula along parabolas at q/rho with Psi on the line Im om = eta = (1 - rho^2)/(2 rho^2),
+ *     f_T(q)    = its density at q/rho, divided by rho, with dPsi/dL along that line (L = log|Re om|).
+ * Psi is analytic in Im om > 0, continuous down to the real axis and grows like log|om|, so that on the line it is the
+ * Poisson average of the real-axis transform, which the law tabulates already (no new transform evaluation):
+ *     Psi(x + i eta) = (1/pi) int eta/((x - w)^2 + eta^2) Psi(w) dw.
+ * The shifted Psi is tabulated in L = log|x| on each side of the line as the real one (lazy tables, monotone: no split, since
+ * on the line the chirp of the turning side is a smooth function), its values from the Poisson average (spois) below
+ * log(eta) + SLTAY and from the expansion in i eta/x (staylor) above; a value of F or f is then the formula's integral in y
+ * (yraw) on that table, a few microseconds as for the t-ratio itself.  The Poisson average at x: on each side of the real
+ * axis a fixed rule in L (Gauss panels of 16 nodes on the leaves of the real table, refined near log(eta) and where the
+ * turning side's chirp e^{-i lam c0/w} turns fast; e^L Psi stored at its nodes); on the side of x with |x| >= SW_X eta the
+ * kernel's poles at L = log|x| +- i atan(eta/|x|) are taken by panels graded toward log|x| in a window of the fixed panels
+ * (the real table looked up at their nodes; the derivative there with dPsi/dL, by parts, so that nothing cancels); on the
+ * turning side the chirp part e^{-i lam c0/w} A(w) on |w| < w_c by the double-exponential rule for Fourier integrals in
+ * v = 1/|w| (derule; its nodes fixed, only the kernel taken per x).  A port of the section "a normal component: the shift of
+ * the argument" of src/DFPar.jl (DFLimit.jl 3703a3f; there: F within 2e-12 of the inversion on two lines on 149 laws, f
+ * within 1e-10). */
+#define SLTAY 9.0                   /* the expansion in i eta/x above log(eta) + SLTAY (|eta/x| <= 1.2e-4) */
+#define SLLOW 18.0                  /* the real tables read from log(eta) - SLLOW (below: the value there) */
+#define SW_R 0.5                    /* the window's half-width in L about log|x| */
+#define SW_X 2.0                    /* the window from |x| = SW_X eta */
+#define SPHMAX 6.0                  /* the chirp's phase on a fixed panel at most */
+/* the Poisson rule of one side sg of the real axis (PRule) */
+typedef struct {
+    int sg, np;
+    double *pe;                       /* the np + 1 panel edges in L; panel p (from 0) holds the nodes NG p .. NG p + NG - 1 */
+    double *w; cdouble *a;            /* the nodes w = sg e^L and the weights times e^L Psi(w)/pi */
+    int nk; double *wk; cdouble *ck;  /* the turning side's chirp part on |w| < w_c: the nodes and the weights times A/v^2/pi */
+} sprule;
+struct par_slaw {
+    par_law *Q; double rho, eta;
+    sprule R[2];                      /* [w > 0, w < 0] */
+    par_tab *tabs[2];                 /* the shifted tables [x > 0 (q < 0), x < 0 (q > 0)] */
+    const par_yn *Y; par_yn *YD;      /* the law's rule in y, and the one for small |q|/rho (see par_slaw_build) */
+    int ok;                           /* the real tables resolved (unresolved) */
+};
+/* the weights of the quintic interpolation of T's uniform tables at L, and the C index o of Julia's tb[off + k] (interp6) */
+static inline int iweights(const par_tab *T, double L, double *l)
+{
+    int c = (int) floor((L - LG0) * (1 / WF)) + 1;
+    int lf = T->map[c - 1] - 1, mt = T->mt.v[lf];
+    double x = (L - T->lo.v[lf]) * T->sc.v[lf] + 1;
+    int k = iclamp((int) floor(x), 3, mt - 3); double s = x - k;
+    double d0 = s + 2, d1 = s + 1, d2 = s, d3 = s - 1, d4 = s - 2, d5 = s - 3;
+    double p01 = d0 * d1, p012 = p01 * d2, p0123 = p012 * d3, p01234 = p0123 * d4;
+    double q45 = d4 * d5, q345 = d3 * q45, q2345 = d2 * q345, q12345 = d1 * q2345;
+    const double r120 = 1.0 / 120, r24 = 1.0 / 24, r12 = 1.0 / 12;
+    l[0] = -q12345 * r120; l[1] = d0 * q2345 * r24; l[2] = -p01 * q345 * r12; l[3] = p012 * q45 * r12; l[4] = -p0123 * d5 * r24; l[5] = p01234 * r120;
+    return T->off.v[lf] + k - 1;
+}
+static inline cdouble isum(const double *l, const cdouble *tb, int o)
+{
+    double r = 0, i = 0;
+    for (int j = 0; j < 6; j++) { r += l[j] * creal(tb[o - 2 + j]); i += l[j] * cimag(tb[o - 2 + j]); }
+    return CPX(r, i);
+}
+/* the chirp amplitude A at L, 0 where the table has no leaf (lookupA; the check of an unbuilt cell also where the break is
+ * infinite: the DE nodes of prule reach below the tables that sreal fills) */
+static inline cdouble lookupA_s(const par_tab *T, double L)
+{
+    if (L >= LG0 && L < LTOP && T->map[(int) floor((L - LG0) / WF)] == 0) return DZERO;
+    return lookupA(T, L, 0);
+}
+/* (Psi, dPsi/dL) at sg e^L from the real table T of side sg, one stencil for the arrays (on the turning side S + e^{-i lam u*}
+ * A and S' + e^{-i lam u*} (A' + i B), u* = c0/om) (psi2) */
+static inline void psi2(const par_law *Q, const par_tab *T, int sg, double L, cdouble *vo, cdouble *dvo)
+{
+    if (!(LG0 <= L && L < dmin(T->ltop, LTOP)) || (T->turn && L >= T->lb)) {
+        cdouble v = lookup(T, L, 0), d = lookup(T, L, 1);
+        if (T->turn) {
+            cdouble ch = cis_(-Q->lam * Q->c0 * sg * exp(-L));
+            v = cadd(v, cmul(ch, lookupA(T, L, 0))); d = cadd(d, cmul(ch, lookupA(T, L, 1)));
+        }
+        *vo = v; *dvo = d; return;
+    }
+    double l[6]; int o = iweights(T, L, l);
+    cdouble v = isum(l, T->V.v, o), dv = isum(l, T->Dv.v, o);
+    if (T->turn) {
+        cdouble a = isum(l, T->VA.v, o), ad = isum(l, T->DA.v, o), b = isum(l, T->VB.v, o);
+        cdouble ch = cis_(-Q->lam * Q->c0 * sg * exp(-L));
+        v = cadd(v, cmul(ch, a)); dv = cadd(dv, cmul(ch, cadd(ad, cI(b))));
+    }
+    *vo = v; *dvo = dv;
+}
+/* the panel width of the Poisson rule at L (hmax, hch of prule) */
+typedef struct { double le, lwc, lb, lc; int turn; } shpar;
+static double s_hch(const shpar *h, double L)
+{
+    double m = (h->le - 4 <= L && L <= h->le + 2) ? 0.5 : L < h->le - 6 ? 4.0 : 2.0;
+    return (h->turn && h->lwc <= L && L < h->lb) ? dmin(m, SPHMAX * exp(L) / h->lc) : m;
+}
+/* the panel edges refined so that a panel [a, b] is at most h(a) wide (srefine) */
+static void srefine(const double *E, int nE, const shpar *h, dbuf *out)
+{
+    dpush(out, E[0]);
+    for (int i = 0; i < nE - 1; i++) {
+        double a = E[i], b = E[i + 1];
+        while (b - a > s_hch(h, a) * (1 + 1e-12)) { a += s_hch(h, a); dpush(out, a); }
+        if (b > out->v[out->n - 1]) dpush(out, b);
+    }
+}
+/* the Poisson rule of side sg for the line Im om = eta: the leaves of the real table (a leaf of 33 points in two panels), at
+ * most 0.5 wide on [log eta - 4, log eta + 2], 2 elsewhere, 4 below log eta - 6, from log eta - 36 to 60; on the turning
+ * side the chirp's phase at most SPHMAX a panel on [log w_c, L_b), and below w_c = min(eta/2, lam ct/30, e^{L_b}/2) its part
+ * by the DE rule in v = 1/|w| (from v_0 = 1/w_c, where its phase lam ct v_0 is 30 at least and the kernel's poles, at |v|
+ * <= 1/eta, are v_0/2 away) (prule) */
+static void prule(par_law *Q, int sg, double eta, sprule *R)
+{
+    par_tab *T = tabof(Q, sg); int turn = T->turn;
+    double lc = Q->lam * sg * Q->c0, le = log(eta), Lmin = le - 36.0, Lmax = 60.0;
+    dbuf E = {0};
+    for (int i = 0; i < T->lo.n; i++) {
+        dpush(&E, T->lo.v[i]); dpush(&E, T->lo.v[i] + T->w.v[i]);
+        if (T->mt.v[i] > 200) dpush(&E, T->lo.v[i] + T->w.v[i] / 2);
+    }
+    double wc = turn ? dmin(dmin(0.5 * eta, lc / 30), 0.5 * exp(T->lb)) : 0.0, lwc = turn ? log(wc) : -INFINITY;
+    if (turn && isfinite(T->lb)) dpush(&E, T->lb);
+    if (turn) dpush(&E, lwc);
+    { double ex[7] = {Lmin, Lmax, LG0, LTOP, le - 6, le - 4, le + 2}; for (int i = 0; i < 7; i++) dpush(&E, ex[i]); }
+    int m = 0; for (int i = 0; i < E.n; i++) if (Lmin <= E.v[i] && E.v[i] <= Lmax) E.v[m++] = E.v[i];
+    qsort(E.v, m, sizeof(double), dcmp0);
+    int u = 0; for (int i = 0; i < m; i++) if (u == 0 || E.v[i] != E.v[u - 1]) E.v[u++] = E.v[i];
+    shpar hp = {le, lwc, T->lb, lc, turn};
+    dbuf pe = {0}; srefine(E.v, u, &hp, &pe);
+    free(E.v);
+    int np = pe.n - 1;
+    R->sg = sg; R->np = np; R->pe = pe.v;
+    R->w = malloc((size_t) NG * imax(np, 1) * sizeof(double)); R->a = malloc((size_t) NG * imax(np, 1) * sizeof(cdouble));
+    double Llow = dmax(LG0, le - SLLOW);
+    for (int p = 0; p < np; p++) {
+        double lo = pe.v[p], hi = pe.v[p + 1], hh = (hi - lo) / 2, mid = (lo + hi) / 2;
+        for (int g = 0; g < NG; g++) {
+            double L = mid + hh * GX[g], Lv = dmax(L, Llow);   /* (below Llow, Psi(0) + O(|w|^{3/4}): the value at Llow, sreal) */
+            cdouble v, d;
+            if (turn && L < lwc) v = lookup(T, Lv, 0);         /* (below w_c the chirp part is the DE rule's) */
+            else psi2(Q, T, sg, Lv, &v, &d);
+            int k = NG * p + g;
+            R->w[k] = sg * exp(L); R->a[k] = cscale(hh * GW[g] * exp(L) / M_PI, v);
+        }
+    }
+    R->nk = 0; R->wk = NULL; R->ck = NULL;
+    if (turn) {
+        dbuf wk = {0}; dbuf ckr = {0}, cki = {0};
+        double v0 = 1 / wc; cdouble pre = cscale(1 / lc / M_PI, cis_(-lc * v0));
+        for (int set = 0; set < 2; set++) {
+            const dbuf *xx = set == 0 ? &DEXC : &DEXS, *ww = set == 0 ? &DEWC : &DEWS;
+            cdouble f = set == 0 ? CPX(1.0, 0.0) : CPX(0.0, -1.0);
+            for (int k = 0; k < xx->n; k++) {
+                double v = v0 + xx->v[k] / lc;
+                cdouble A = lookupA_s(T, -log(v));
+                if (creal(A) == 0 && cimag(A) == 0) continue;
+                cdouble ck = cmul(cmul(pre, f), cscale(ww->v[k] / (v * v), A));
+                dpush(&wk, sg / v); dpush(&ckr, creal(ck)); dpush(&cki, cimag(ck));
+            }
+        }
+        R->nk = wk.n; R->wk = wk.v; R->ck = malloc((size_t) imax(wk.n, 1) * sizeof(cdouble));
+        for (int k = 0; k < wk.n; k++) R->ck[k] = CPX(ckr.v[k], cki.v[k]);
+        free(ckr.v); free(cki.v);
+    }
+}
+/* the window [Wa, Wb] about log|x| on its side: panels graded toward log|x| (edges 0, +-delta, +-3 delta, ...; delta =
+ * atan(eta/|x|), the poles' distance from the axis; 12 Gauss nodes, a panel's error below 1e-15 by its distance from them),
+ * cut at the fixed edges inside it, the real table looked up.  In tau = L - log|x| (exact edges), with x - w = -x expm1(tau),
+ * so that the kernel's argument does not cancel; the derivative with dPsi/dL and the boundary terms -[K Psi] (by parts),
+ * whose terms do not cancel (swindow) */
+static void swindow(const par_slaw *S, const sprule *R, double x, double Wa, double Wb, cdouble *vo, cdouble *dvo)
+{
+    const par_law *Q = S->Q; double eta = S->eta; int sg = R->sg; const par_tab *T = Q->tabs[sg > 0 ? 0 : 1];
+    double lx = log(fabs(x)), del = atan(eta / fabs(x)), ta = Wa - lx, tb = Wb - lx;
+    double ed[256]; int ne = 0;
+    ed[ne++] = 0.0; ed[ne++] = ta; ed[ne++] = tb;
+    for (double r = del; r < tb && ne < 200; r *= 3) ed[ne++] = r;
+    for (double r = del; -r > ta && ne < 220; r *= 3) ed[ne++] = -r;
+    for (int i = 0; i <= R->np && ne < 256; i++) if (Wa < R->pe[i] && R->pe[i] < Wb) ed[ne++] = R->pe[i] - lx;
+    int m = 0; for (int i = 0; i < ne; i++) if (ta <= ed[i] && ed[i] <= tb) ed[m++] = ed[i];
+    qsort(ed, m, sizeof(double), dcmp0);
+    int u = 0; for (int i = 0; i < m; i++) if (u == 0 || ed[i] != ed[u - 1]) ed[u++] = ed[i];
+    double vr = 0, vi = 0, dr = 0, di = 0, e2 = eta * eta;
+    for (int i = 0; i < u - 1; i++) {
+        double a = ed[i], b = ed[i + 1], hh = (b - a) / 2, mid = (a + b) / 2;
+        for (int g = 0; g < 12; g++) {
+            double t = mid + hh * SGX12[g], L = lx + t, dx = -x * expm1(t);       /* (x - w) */
+            double f = hh * SGW12[g] * eta / (dx * dx + e2) / M_PI, fe = f * exp(L), fs = f * sg;
+            cdouble pv, pd; psi2(Q, T, sg, L, &pv, &pd);
+            vr += fe * creal(pv); vi += fe * cimag(pv); dr += fs * creal(pd); di += fs * cimag(pd);
+        }
+    }
+    double wa = sg * exp(Wa), wb = sg * exp(Wb);
+    double Ka = eta / ((x - wa) * (x - wa) + e2) / M_PI, Kb = eta / ((x - wb) * (x - wb) + e2) / M_PI;
+    cdouble pa, pb, t;
+    psi2(Q, T, sg, Wb, &pb, &t); psi2(Q, T, sg, Wa, &pa, &t);
+    cdouble bd = cscale(sg, csub(cscale(Kb, pb), cscale(Ka, pa)));   /* (-[K Psi]; sg = -1: w runs the other way) */
+    *vo = CPX(vr, vi); *dvo = CPX(dr - creal(bd), di - cimag(bd));
+}
+/* (Psi, x dPsi/dx) at x + i eta by the Poisson average (spois) */
+static void spois(const par_slaw *S, double x, cdouble *vo, cdouble *dvo)
+{
+    double eta = S->eta, e2 = eta * eta, vr = 0, vi = 0, dr = 0, di = 0;
+    for (int r = 0; r < 2; r++) {
+        const sprule *R = &S->R[r]; int np = R->np, n = NG * np;
+        int win = R->sg * x > 0 && fabs(x) >= SW_X * eta, p1 = 0, p2 = -1;   /* (the window: the panels p1..p2, from 1) */
+        if (win) {
+            double lx = log(fabs(x));
+            p1 = iclamp(ssl(R->pe, np + 1, lx - SW_R), 1, np);
+            p2 = iclamp(ssf(R->pe, np + 1, lx + SW_R) - 1, p1, np);
+        }
+        int k1 = win ? NG * (p1 - 1) : n, k2 = win ? NG * p2 : n;          /* (the nodes k1..k2-1 are the window's) */
+        for (int pass = 0; pass < 2; pass++) {
+            int ka = pass == 0 ? 0 : k2, kb = pass == 0 ? k1 : n;
+            for (int k = ka; k < kb; k++) {
+                double a = x - R->w[k], d = a * a + e2, K = eta / d, dK = -2 * eta * a / (d * d), ar = creal(R->a[k]), ai = cimag(R->a[k]);
+                vr += K * ar; vi += K * ai; dr += dK * ar; di += dK * ai;
+            }
+        }
+        for (int k = 0; k < R->nk; k++) {
+            double a = x - R->wk[k], d = a * a + e2, K = eta / d, dK = -2 * eta * a / (d * d), ar = creal(R->ck[k]), ai = cimag(R->ck[k]);
+            vr += K * ar; vi += K * ai; dr += dK * ar; di += dK * ai;
+        }
+        if (win) {
+            cdouble vv, dd; swindow(S, R, x, R->pe[p1 - 1], R->pe[p2], &vv, &dd);
+            vr += creal(vv); vi += cimag(vv); dr += creal(dd); di += cimag(dd);
+        }
+    }
+    *vo = CPX(vr, vi); *dvo = CPX(x * dr, x * di);
+}
+/* (Psi, dPsi/dL) at sg e^L + i eta by the expansion in e = i eta/x: Psi + e D1 + e^2 (D2 - D1)/2 + e^3 (D3 - 3 D2 + 2 D1)/6,
+ * dPsi/dL = D1 + e (D2 - D1) + e^2 (D3 - 3 D2 + 2 D1)/2 (D_j = d^j Psi/dL^j; D2, D3 by central differences of the real
+ * table's dPsi/dL with steps 1e-3 and 1e-2, whose errors enter times e and e^2; |e| <= e^-SLTAY = 1.2e-4) (staylor) */
+static void staylor(const par_slaw *S, int sg, double L, cdouble *vo, cdouble *dvo)
+{
+    const par_law *Q = S->Q; const par_tab *T = Q->tabs[sg > 0 ? 0 : 1];
+    cdouble v, d, t, dp, dm, dp2, dm2;
+    psi2(Q, T, sg, L, &v, &d);
+    psi2(Q, T, sg, L + 1e-3, &t, &dp); psi2(Q, T, sg, L - 1e-3, &t, &dm);
+    psi2(Q, T, sg, L + 1e-2, &t, &dp2); psi2(Q, T, sg, L - 1e-2, &t, &dm2);
+    cdouble d2 = cdivr(csub(dp, dm), 2e-3), d3 = cdivr(cadd(csub(dp2, cscale(2, d)), dm2), 1e-4);
+    cdouble e = CPX(0.0, S->eta / (sg * exp(L))), e2 = cmul(e, e), e3 = cmul(e2, e);
+    cdouble t3 = cadd(csub(d3, cscale(3, d2)), cscale(2, d)), d21 = csub(d2, d);
+    *vo = cadd(cadd(cadd(v, cmul(e, d)), cmul(cdivr(e2, 2), d21)), cmul(cdivr(e3, 6), t3));
+    *dvo = cadd(cadd(d, cmul(e, d21)), cmul(cdivr(e2, 2), t3));
+}
+/* the shifted (Psi, dPsi/dL) at sg e^L + i eta (sval) */
+static void sval(const par_slaw *S, int sg, double L, cdouble *v, cdouble *d)
+{
+    if (L >= log(S->eta) + SLTAY) staylor(S, sg, L, v, d);
+    else spois(S, sg * exp(L), v, d);
+}
+void par_sval(const par_slaw *S, int sg, double L, cdouble *v, cdouble *d) { sval(S, sg, L, v, d); }
+long par_slaw_nev(const par_slaw *S, int sg) { return S->tabs[sg > 0 ? 0 : 1]->nev; }
+/* make sure that [La, Lb] of the shifted table T is tabulated (sensure!) */
+static void sensure(par_slaw *S, par_tab *T, double La, double Lb)
+{
+    int b1 = iclamp(ssl(BASES, NB + 1, La), 1, NB), b2 = iclamp(ssl(BASES, NB + 1, dmin(Lb, LTOP - 1e-9)), 1, NB), bs[NB], n = 0;
+    for (int b = b1; b <= b2; b++) if (!T->built[b - 1]) bs[n++] = b - 1;
+    buildbases_s(S->Q, T, n, bs, S);
+}
+/* the table, the rule in y and the range of L that the value at q' = q/rho needs (splan) */
+static par_tab *splan(const par_slaw *S, double qp, int *sg, double *lq, const par_yn **Y, double *lo, double *hi)
+{
+    *sg = qp > 0 ? -1 : 1;
+    *lq = 2 * log(fabs(qp) / 2);
+    *Y = *lq - 2 * log(S->Y->eps) < 24 ? S->YD : S->Y;
+    *lo = *lq - (*Y)->ylog[(*Y)->n - 1] - 1e-9; *hi = *lq - 2 * log((*Y)->eps);
+    return S->tabs[*sg > 0 ? 0 : 1];
+}
+/* the formula's integral in y at q' on the shifted table (syint) */
+static double syint(par_slaw *S, double qp, int der)
+{
+    int sg; double lq, lo, hi; const par_yn *Y;
+    par_tab *T = splan(S, qp, &sg, &lq, &Y, &lo, &hi);
+    sensure(S, T, lo, hi);
+    return cimag(cmul(cis_(-sg * M_PI / 4), yraw(T, lq, sg, der, 0, Y, INFINITY))) / pow(M_PI, 1.5);
+}
+/* F or f at q = 0, where the formula's argument vanishes but F and f are smooth (the normal component): Richardson on the
+ * means of the values at q = +-d and +-2d, d = 1e-3 rho min(1, rb/rho) (sdelta, s0) */
+static double sdelta(const par_slaw *S) { return 1e-3 * S->rho * dmin(1.0, sqrt(1 - S->rho * S->rho) / S->rho); }
+static double scdf(par_slaw *S, double q);
+static double spdf(par_slaw *S, double q);
+static double s0(par_slaw *S, int kind)
+{
+    double d = sdelta(S);
+    double (*g)(par_slaw *, double) = kind == 2 ? scdf : spdf;
+    double m1 = (g(S, d) + g(S, -d)) / 2, m2 = (g(S, 2 * d) + g(S, -2 * d)) / 2;
+    return (4 * m1 - m2) / 3;
+}
+/* P(T <= q) for T = rho tau_c0 + rb Z, 0 < rho < 1, by the shift of the argument, and the density (scdf, spdf) */
+static double scdf(par_slaw *S, double q)
+{
+    if (isnan(q)) return NAN;
+    if (q == -INFINITY) return 0.0;
+    if (q == INFINITY) return 1.0;
+    if (q == 0) return s0(S, 2);
+    return 0.5 - syint(S, q / S->rho, 0);
+}
+static double spdf(par_slaw *S, double q)
+{
+    if (isnan(q)) return NAN;
+    if (isinf(q)) return 0.0;
+    if (q == 0) return s0(S, 1);
+    return -2 / (q / S->rho) * syint(S, q / S->rho, 1) / S->rho;
+}
+/* fill, serially, the shifted tables that the values at qs need (after this the threads only read them) (sprefill!) */
+static void sprefill(par_slaw *S, int n, const double *qs)
+{
+    for (int i = 0; i < n; i++) {
+        double q = qs[i]; if (!isfinite(q)) continue;
+        double d = sdelta(S), qq[4] = {d, -d, 2 * d, -2 * d}; int m = q == 0 ? 4 : 1;
+        if (q != 0) qq[0] = q;
+        for (int j = 0; j < m; j++) {
+            int sg; double lq, lo, hi; const par_yn *Y;
+            par_tab *T = splan(S, qq[j] / S->rho, &sg, &lq, &Y, &lo, &hi); sensure(S, T, lo, hi);
+        }
+    }
+}
+typedef struct { par_slaw *S; int kind; const double *q; double *out; } sv_ctx;
+static void sv_body(int i, void *v) { sv_ctx *c = v; c->out[i] = c->kind == 2 ? scdf(c->S, c->q[i]) : spdf(c->S, c->q[i]); }
+void par_svalues(par_slaw *S, int kind, int n, const double *q, double *out)
+{
+    if (dfl_nworkers() > 1 && n >= PAR_NTHR) {
+        sprefill(S, n, q);
+        sv_ctx c = {S, kind, q, out};
+        dfl_parfor(n, sv_body, &c);
+        return;
+    }
+    for (int i = 0; i < n; i++) out[i] = kind == 2 ? scdf(S, q[i]) : spdf(S, q[i]);
+}
+/* the law of T = rho tau_c0 + rb Z (0 < rho < 1) from the law Q of tau_c0: the real tables (sreal: both sides from
+ * max(LG0, log eta - SLLOW) up; below, the value there: its error in the Poisson average is of the order
+ * e^{1.75 (log eta - SLLOW)}/eta, 2e-14 eta^0.75), the Poisson rules, the shifted tables and the rules in y: the law's, and
+ * for small |q|/rho (where the first panel [0, eps] of the law's rule would take Psi at its large-L form below L = 24) one
+ * from y = sqrt(pi) 2^-48 with 16 points on half octaves throughout (with the law's 8 points an octave below 2^-13 sqrt(pi)
+ * the density at x = +-1e-4 was off by up to 7e-7: there f = -2 J/q' divides the y-integral's error by q') (sq) */
+int par_slaw_build(par_law *Q, double rho, par_slaw **out, char *err, size_t errlen)
+{
+    *out = NULL;
+    if (!(rho > 0 && rho < 1)) { snprintf(err, errlen, "the shift of the argument needs 0 < rho < 1"); return 1; }
+    par_slaw *S = calloc(1, sizeof *S);
+    if (!S) { snprintf(err, errlen, "out of memory"); return 1; }
+    double eta = (1 - rho * rho) / (2 * rho * rho);
+    S->Q = Q; S->rho = rho; S->eta = eta;
+    for (int i = 0; i < 2; i++) { int sg = i == 0 ? 1 : -1; ensure(Q, tabof(Q, sg), dmax(LG0, log(eta) - SLLOW), LTOP); }
+    S->ok = !(unresolved(Q, -1.0) || unresolved(Q, 1.0));
+    int k = yrulek(Q);
+    dfl_lock(&INITLOCK);
+    S->YD = ynodes(NHALF, 10, 20, -48, 16, 8, -48, imax(2, YB_OSUB[k]), YB_NFH[k], YB_NGYF[k]);
+    dfl_unlock(&INITLOCK);
+    S->Y = yrule(Q);
+    for (int i = 0; i < 2; i++) { S->tabs[i] = tab_new(i == 0 ? 1 : -1, 0, INFINITY); S->tabs[i]->ltop = LTOP; }   /* (built to LTOP, the one-term form above: no fit) */
+    prule(Q, 1, eta, &S->R[0]); prule(Q, -1, eta, &S->R[1]);
+    par_law_retain(Q);
+    *out = S;
+    return 0;
+}
+int par_slaw_ok(const par_slaw *S) { return S->ok; }
+void par_slaw_free(par_slaw *S)
+{
+    if (!S) return;
+    for (int i = 0; i < 2; i++) { free(S->R[i].pe); free(S->R[i].w); free(S->R[i].a); free(S->R[i].wk); free(S->R[i].ck); tab_free(S->tabs[i]); }
+    yn_free(S->YD);
+    par_law_release(S->Q);
+    free(S);
+}

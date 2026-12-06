@@ -135,6 +135,9 @@ int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, 
 int det_span_has_constant(const dfl_design *D, double tol);
 /* the methods of the t-ratio's dist_cdf, dist_pdf and dist_quantile without a normal component (LINE_METHOD_MSG of
  * DFLimit.jl: also its refusal of 'lines' and 'mixture' there) */
+/* a normal component by the shift of the argument (dfl_par_api.c, on the formula along parabolas): F (and f where not NULL)
+ * at the n finite points x; *ok = 0 (nothing computed) where the law's real tables are not resolved */
+int det_par_shift(const dfl_design *D, double c, double c0, int start, double gamma0, double rho, int n, const double *x, double *F, double *f, int *ok, char *err, size_t errlen);
 #define DET_LINE_METHOD_MSG "method must be 'auto', 'line' (the line integral with the explicit kernel) or 'paths' (the inversion on paths around the roots)"
 #define DET_LM_CONST_MSG "the LM statistic: the limit computed here holds only for trend functions whose span contains the constant (the LM regression estimates the level from the first observation, and the limit of the statistic is otherwise a different one); the design"
 /* the cached prepared design (prep_cached); release with det_prep_release */
