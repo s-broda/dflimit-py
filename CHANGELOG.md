@@ -40,14 +40,38 @@ paths with one c or one for each regime.
   argument (no deterministic terms, c = 0, c0 = 15 was off by 1.5e-5 near its 1e-4 point, and not monotone there, in
   the version of the afternoon of 3 December); and a NaN in a table now reaches the guard. Every other law with a zero
   or a stationary start returns the values of before.
-- What still comes from the previous engines: a normal component (`rho != 1`), the other functions (`ltratio_mom`,
-  `coef_*`, `adfmax_*`, `ltratio_region`, `ltratio_lincdf`, `power_envelope`, `pt_*`, `lm_*`, `mza_*`, `msb_*`), and
+- What still comes from the previous engines: a normal component with `method` `"lines"` or `"mixture"`,
+  `verified=True`, `rho = -1` or c outside the formula's range (see the next section), the other functions
+  (`ltratio_mom`, `coef_*`, `adfmax_*`, `ltratio_region` except the parabola, `ltratio_lincdf`, `power_envelope`, `pt_*`, `lm_*`, `mza_*`, `msb_*`), and
   the few laws whose table is not resolved (found only within 1e-7 of zero for a fixed start with c0 = 0 and
   |c g0| >= 750), with a warning that names the case. The previous functions
   remain, private, as `_ltratio_cdf_old`, `_ltratio_pdf_old`, `_ltratio_icdf_old`, `_dist_cdf_old`, `_dist_pdf_old`
   and `_dist_quantile_old`.
 - Eight laws are kept between calls (`empty_caches()` frees them), and a vector of arguments goes over the threads.
   New tests: `tests/test_parabola.py` with the reference values of DFLimit.jl.
+
+### A normal component on the formula along parabolas (6 December 2026, as in DFLimit.jl)
+
+- The shift of the argument (the C engine of dflimit-matlab, branch shift-route, 9facf4e; DFLimit.jl 3703a3f): a normal
+  component (`rho != 1`, the law of rho tau_c0 + sqrt(1 - rho^2) Z: the covariate-augmented t-ratio, the predictive
+  regression) is computed by default (`method="auto"`, or `"shift"` by name) by the formula along parabolas. The
+  parabolic transform of rho tau_c0 + sqrt(1 - rho^2) Z is that of tau_c0 at (omega + i (1 - rho^2)/2)/rho^2, up to a
+  real constant, so the value at x is the t-ratio's formula at x/rho with the transform on the line Im omega =
+  (1 - rho^2)/(2 rho^2); on that line the transform is the Poisson average of its values on the real axis, which the
+  law of tau_c0 tabulates already. A first value takes 6 to 40 ms on one thread and a further one 6 microseconds (the
+  inversion on two lines took 58 to 480 ms a value, the normal average on the previous engines seconds above the unit
+  root); the values agree with those of DFLimit.jl to 4.5e-12 in F, 1.6e-11 in f and 1.8e-10 in the quantiles (30
+  laws, `tests/ref/shift_ref.txt`).
+- `"auto"` takes the shift of the argument wherever the formula covers the law: c from -550 to 12, to 4 with a fixed
+  start, to -1e-4 with a stationary start; every rho, c0 and start. Outside that range, and with `verified=True`, it
+  takes the rule of before (the lines for 0.1 <= rho^2 <= 0.99 with a zero or stationary start at c <= 0, the mixture
+  otherwise); `"lines"` and `"mixture"` remain by name, and `"shift"` by name outside the range raises a `ValueError`.
+  rho = -1 and rho = 0 as before.
+- The parabola region (`region_prob`, and `ltratio_region` with the general engine, type `"parabola"`: the t-ratio's
+  region) is computed by the formula along parabolas, by `dist_cdf` with its range of c, instead of the previous engines
+  (within 4e-14 of them).
+- New tests in `tests/test_parabola.py`: the reference values of the shift (30 laws through `dist_*` and `ltratio_*`
+  with the design), the rule, `verified=True`, the refusals, the reflection and the parabola region.
 
 ## 0.5.0 (2026-11-27)
 

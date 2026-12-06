@@ -49,7 +49,7 @@ The case `cas` is a two-letter code: `D` (fixed start, `g0`, default 0) or `S` (
 followed by `K` (no deterministic terms, tau), `U` (intercept, tau_mu) or `T` (intercept and trend, tau_tau);
 `"DG"` is the GLS-detrended trend case (DF-GLS, cbar = -13.5). The t-ratio's distribution function, density and
 quantiles are computed by one method and take no `method` (see "One method for the t-ratio's distribution" below).
-For the coefficient statistic, and for the t-ratio with a normal component (`rho != 1`), `method` is `"auto"` (at each point the fastest
+For the coefficient statistic `method` is `"auto"` (at each point the fastest
 representation that one evaluation gives to well below 1e-5), `"single"` (the line integral representation of the
 companion paper), `"double"` (its conditional integral representation) or `"contour"` (the contour integral
 representation, the inversion formula on paths of the lead paper, a fixed start in cases DU, DT only). Every
@@ -91,10 +91,12 @@ with the smooth window of the first version). The last eight laws are kept, so t
 does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
 `x0 = -1.5` to `tol = 1e-11`.
 
-Values come from the previous engines in three situations only. A normal component (`rho != 1`) and the other
-functions of the package (the moments, the coefficient statistic, the ADFmax statistic, the regions, the linear form,
-the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections below
-still apply. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
+Values come from the previous engines in three situations only. The other functions of the package (the moments,
+the coefficient statistic, the ADFmax statistic, the regions except the parabola, which is the t-ratio's, the linear
+form, the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections
+below still apply; a normal component (`rho != 1`) is computed by the same formula with the shift of the argument (see
+"A normal component" below), and by the previous engines only with `method` `"lines"` or `"mixture"`,
+`verified=True`, `rho = -1`, or c outside the formula's range. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
 than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (in a sweep of the package's range only at
 arguments within 1e-7 of zero for a fixed start with c0 = 0 and |c g0| of 750 and more), the
 value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
@@ -106,8 +108,8 @@ and the previous engines are documented to 3e-6 only and refuse some of the case
 
 > **The t-ratio's distribution no longer uses the choice of engine and method described here.** `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`, `dist_cdf`, `dist_pdf` and `dist_quantile` compute by one
 > method (see "One method for the t-ratio's distribution" above) and take no `method` or `engine`. What follows describes the two
-> engines of the versions up to 0.5.0, which now serve the other functions, a normal component (`rho != 1`),
-> `verified=True` and the few laws that the form along parabolas hands on.
+> engines of the versions up to 0.5.0, which now serve the other functions, a normal component with `method`
+> `"lines"` or `"mixture"`, `verified=True` and the few laws that the form along parabolas hands on.
 
 Since 0.5.0 the package also has the general engine of the C engine: the same limits for any piecewise smooth
 deterministic terms of the regression of y_t on d(t/n) and y_{t-1} (polynomial trends of any order, breaks in level and
@@ -247,9 +249,16 @@ names and arguments as in Julia, R and MATLAB:
   0.28 s and each further one 3 to 8 ms (ten threads, warm; November 30, 2026).
 - **A normal component**: the keyword `rho` of the same functions, the limit rho tau_c0 + sqrt(1 - rho^2) Z of the
   covariate-augmented t-ratio of Hansen (1995) at `c0=cadf_c0(c, rho, R)` and of the t-ratio of the slope in a
-  predictive regression with a regressor local to unity at `c0=predictive_c0(c, rho, b)` (`method` `"auto"`, `"lines"`,
-  the inversion on two lines with the normal component in the kernel, or `"mixture"`, the normal average of the t-ratio's
-  distribution function).
+  predictive regression with a regressor local to unity at `c0=predictive_c0(c, rho, b)` (`method` `"auto"`, `"shift"`,
+  the formula along parabolas with the shift of the argument, `"lines"`, the inversion on two lines with the normal
+  component in the kernel, or `"mixture"`, the normal average of the t-ratio's distribution function). The shift of the
+  argument, the default since 6 December 2026: the parabolic transform of rho tau_c0 + sqrt(1 - rho^2) Z is that of tau_c0
+  at (omega + i (1 - rho^2)/2)/rho^2 up to a real constant, so the value at x is the formula along parabolas at x/rho with
+  the transform on the line Im omega = (1 - rho^2)/(2 rho^2), on which it is the Poisson average of the real-axis table
+  that the law of tau_c0 holds; a first value takes 6 to 40 ms on one thread and a further one 6 microseconds. `"auto"`
+  takes it wherever the formula covers the law (c from -550 to 12, to 4 with a fixed start, to -1e-4 with a stationary
+  start), and outside that range and with `verified=True` the rule of before (the lines for 0.1 <= rho^2 <= 0.99 with a
+  zero or stationary start at c <= 0, the mixture otherwise).
 - **The first seasonal t-ratio** of Hylleberg, Engle, Granger and Yoo at a harmonic frequency (the t-ratio of pi_3 for
   quarterly data), for any design: `hegy_t3_cdf`, `hegy_t3_pdf`, `hegy_t3_quantile`, by the sum of the residues at the
   roots of the engine's determinant on its outer contour, with `c0` and `vol`.
