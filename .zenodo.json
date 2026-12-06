@@ -32,15 +32,15 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7745921",
+      "identifier": "10.2139/ssrn.7745921",
       "relation": "isSupplementTo",
-      "scheme": "url",
+      "scheme": "doi",
       "resource_type": "publication-workingpaper"
     },
     {
-      "identifier": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7725619",
+      "identifier": "10.2139/ssrn.7725619",
       "relation": "isSupplementTo",
-      "scheme": "url",
+      "scheme": "doi",
       "resource_type": "publication-workingpaper"
     }
   ]

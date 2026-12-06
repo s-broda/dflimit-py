@@ -179,10 +179,10 @@ ValueError
 
 REFERENCES_DOC = """\
 .. [1] Bao, Y., Broda, S. A. and Kan, R., "Exact Limiting Distributions of Unit Root t-Ratios", working paper, 2026,
-   https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7745921.
+   https://doi.org/10.2139/ssrn.7745921.
 .. [2] Bao, Y., Broda, S. A. and Kan, R., "Low-Rank Representations of the Classical Dickey-Fuller Limits, with an
    Extension to Predictive Regressions", working paper, 2026,
-   https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7725619."""
+   https://doi.org/10.2139/ssrn.7725619."""
 
 
 @fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,

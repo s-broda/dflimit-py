@@ -32,7 +32,7 @@ preferred-citation:
       orcid: "https://orcid.org/0000-0002-0578-9974"
   year: 2026
   notes: "Working paper, available at SSRN"
-  url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7745921"
+  doi: "10.2139/ssrn.7745921"
 references:
   - type: unpublished
     title: "Low-Rank Representations of the Classical Dickey-Fuller Limits, with an Extension to Predictive Regressions"
@@ -48,4 +48,4 @@ references:
         orcid: "https://orcid.org/0000-0002-0578-9974"
     year: 2026
     notes: "Working paper, available at SSRN"
-    url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7725619"
+    doi: "10.2139/ssrn.7725619"
