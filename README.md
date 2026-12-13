@@ -2,33 +2,46 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24404482.svg)](https://doi.org/10.5281/zenodo.24404482)
 
-The exact limiting distribution of the Dickey-Fuller t-ratio in Python.
+The exact limiting distributions of the Dickey-Fuller unit root statistics in Python.
 
 `dflimit` computes the distribution function, density, quantiles and moments of the limits of the Dickey-Fuller
-t-ratios under local alternatives, phi = 1 + c/n, by the exact representations of two papers. The lead paper,
+t-ratios and coefficient statistics, under the unit root and under local alternatives, phi = 1 + c/n, for any
+piecewise smooth deterministic terms: none, an intercept, polynomial trends of any order, trigonometric terms, and
+breaks in level and slope at known dates. The values come from the exact representations of two papers. The lead paper,
 
 > Bao, Y., Broda, S. A. and Kan, R., "Exact Limiting Distributions of Unit Root t-Ratios", working paper, 2026,
 > available at <https://doi.org/10.2139/ssrn.7745921>,
 
-gives the inversion formula on paths around the singularities of the joint moment generating function and with it the
-limit for any piecewise smooth deterministic terms (the general engine); its companion,
+gives the joint moment generating function for any such terms and the inversion formula that turns it into the
+distribution of the t-ratio; its companion,
 
 > Bao, Y., Broda, S. A. and Kan, R., "Low-Rank Representations of the Classical Dickey-Fuller Limits, with an Extension
 > to Predictive Regressions", working paper, 2026, available at <https://doi.org/10.2139/ssrn.7725619>,
 
-gives the representations of the classical cases, in which the numerator has rank one or two (the line integral and the
-conditional integral), and the probabilities of regions of the plane of the numerator and the denominator.
+gives the representations of the three classical regressions (no deterministic terms, an intercept, an intercept and
+a trend), in which the numerator has rank one or two (the line integral and the conditional integral), and the
+probabilities of regions of the plane of the numerator and the denominator.
 
-The package covers the regression without deterministic terms, with an intercept and with an intercept and a trend; a
-zero, a fixed or a stationary initial observation; the t-ratio centred at the unit root or at a local null value c0;
-and the GLS-detrended trend case of Elliott, Rothenberg and Stock (1996). It also has the ADFmax test of
-Leybourne (1995), the probabilities of regions {U <= g(V)} of the limit experiment (point-optimal and
-weighted-average-power tests), the distribution of the linear form U - aV and the asymptotic power envelope of
-Elliott, Rothenberg and Stock, and, by the general engine, the same for any piecewise smooth deterministic terms
-(polynomial trends, breaks in level and slope) with their companions (see "The general engine" below). The numbers
-come from the multithreaded C engine (a port of the Julia
-reference implementation, checked against it to 1e-10 or better); the same functions, with the same names and
-arguments, exist in R, MATLAB and Julia.
+```
+pip install dflimit
+```
+
+The package covers
+
+* any deterministic terms, as a design (see "The general engine" below); the three classical regressions also by a
+  two-letter case code;
+* a zero, a fixed or a stationary initial observation; the statistic centred at the unit root or at a local null
+  value c0; detrending by least squares or by GLS (Elliott, Rothenberg and Stock, 1996);
+* a variance and a persistence of the innovations that change over the sample, at known dates or along a path
+  estimated from the data; the covariate-augmented t-ratio of Hansen (1995), the predictive regression, and the first
+  seasonal t-ratio of Hylleberg, Engle, Granger and Yoo (1990) (see "The extensions of the limit" below);
+* the ADFmax test of Leybourne (1995); the point-optimal statistic, the LM statistic, MZ_alpha and MSB for any design;
+  local power and the asymptotic power envelope;
+* the probabilities of regions {U <= g(V)} of the limit experiment (point-optimal and weighted-average-power tests)
+  and the distribution of the linear form U - aV.
+
+The numbers come from a multithreaded C engine (a port of the Julia reference implementation, checked against it to
+1e-10 or better); the same functions, with the same names and arguments, exist in R, MATLAB and Julia.
 
 | function | computes |
 |---|---|
