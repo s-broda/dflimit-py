@@ -2,6 +2,16 @@
 
 ## 0.6.0 (unreleased)
 
+### Two repairs of the C engine (13 December 2026)
+
+- A memory leak in the general engine (the C engine of dflimit-matlab, `cpath` of `dfl_det_path.c`): about 22 KB were
+  lost for every distinct law (design, c, start) computed on a path around the roots, without bound over a loop of
+  parameter values. It concerned the functions on the previous engines (`coef_*`, `lin_cdf`, `region_prob`,
+  `adfmax_*`, `power_envelope`, `pt_*`, `lm_*`, `msb_*`, `verified=True`); `dist_cdf`, `dist_pdf` and `dist_quantile`
+  by the form along parabolas were not affected.
+- With an empty argument the engine copied zero bytes to the address of an empty array, which the C standard does not
+  allow where that address is not valid. No value changes.
+
 ### One method for the t-ratio's distribution
 
 `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf` (case strings and designs), `dist_cdf`, `dist_pdf`, `dist_quantile` and,

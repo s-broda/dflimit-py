@@ -117,7 +117,7 @@ static int tr_eval(det_path *CP, const det_eval_opts *o, void *v, double *out, c
     if (!CPr) return 1;
     double *F = malloc(t->nx * sizeof(double)), *f = malloc(t->nx * sizeof(double));
     int rc = det_contour_eval(CPr, t->nx, t->xs, t->c0, t->vpow, o, F, f, NULL, NULL, err, errlen);
-    if (!rc) memcpy(out, t->which == 1 ? F : f, t->nx * sizeof(double));
+    if (!rc && t->nx > 0) memcpy(out, t->which == 1 ? F : f, t->nx * sizeof(double));
     free(F); free(f); det_path_release(CPr);
     return rc;
 }
@@ -826,7 +826,7 @@ int dfl_det_coef_cdf_gp_x(const dfl_design *D, int n, const double *y, double c,
         int bad = 0; double mx = 0;
         for (int k = 0; k < n; k++) if (!(E[k] <= tl)) { bad++; mx = isnan(E[k]) || E[k] > mx ? E[k] : mx; }
         if (bad) det_warn("coef_cdf_gp: the error estimate of the single inversion exceeds the tolerance %g at %d of %d points (largest %g); method %d gives the fixed grid", tl, bad, n, mx, DFL_METHOD_GRID);
-        if (errest) memcpy(errest, E, n * sizeof(double));
+        if (errest && n > 0) memcpy(errest, E, n * sizeof(double));
     }
     free(E); det_cf_free(F); det_model_free(&Mo); det_prep_release(P);
     return rc;
@@ -990,7 +990,7 @@ static int spec_eval_one(det_path *CP, const det_eval_opts *o, void *v, double *
     if (!CPr) return 1;
     double *F = malloc(s->ne * sizeof(double)), *f = malloc(s->ne * sizeof(double));
     int rc = det_contour_eval_specs(CPr, s->ne, s->nt, s->sp, o, F, f, NULL, NULL, err, errlen);
-    if (!rc) memcpy(out, s->which == 1 ? F : f, s->ne * sizeof(double));
+    if (!rc && s->ne > 0) memcpy(out, s->which == 1 ? F : f, s->ne * sizeof(double));
     free(F); free(f); det_path_release(CPr);
     return rc;
 }

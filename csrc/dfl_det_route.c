@@ -736,7 +736,7 @@ int dfl_engine_coef_x(int n, const double *y, const dfl_spec *S, double c, doubl
             for (int k = 0; k < n && !rc; k++) if (!(E[k] <= tol)) { rc = coef_engine(1, &y[k], &R, c, c0, DFL_ENGINE_AUTO, 0, 1, &out[k], err, errlen); cwarn_take(&cw); }
             cwarn_put(&cw);
         } else inv_warn("coef_cdf", n, E, NULL, tol);
-        if (errest) memcpy(errest, E, n * sizeof(double));
+        if (errest && n > 0) memcpy(errest, E, n * sizeof(double));
     }
     free(E); spec_free(&R);
     return rc;
@@ -866,7 +866,7 @@ int dfl_engine_coef_pdf(int n, const double *y, const dfl_spec *S, double c, dou
             o.verified = 1;
             for (int k = 0; k < n && !rc; k++) if (!(E[k] <= T[k])) { rc = dfl_det_coef(1, R.D, 1, &y[k], c, &o, &out[k], err, errlen); if (!rc && out[k] < 0) out[k] = 0; }
         } else inv_warn("coef_pdf", n, E, T, tol);
-        if (errest) memcpy(errest, E, n * sizeof(double));
+        if (errest && n > 0) memcpy(errest, E, n * sizeof(double));
     }
     free(E); free(T); spec_free(&R);
     return rc;
@@ -893,7 +893,7 @@ int dfl_engine_coef_mom(int pmax, const dfl_spec *S, double c, double c0, int en
     if (pmax > DFL_KAN_JMAX - 1) { snprintf(err, errlen, "coef_mom: the moments from jets go up to p = %d", DFL_KAN_JMAX - 1); spec_free(&R); return 1; }
     dfl_limcf F; double ee[DFL_KAN_JMAX];
     int rc = lim_of(&R, c, &F, err, errlen) || dfl_kan_ratio_mom(&F, pmax, c0 - c, 1.0, tol, m, ee, err, errlen);
-    if (!rc && errest) memcpy(errest, ee, pmax * sizeof(double));
+    if (!rc && errest && pmax > 0) memcpy(errest, ee, pmax * sizeof(double));
     spec_free(&R);
     return rc;
 }

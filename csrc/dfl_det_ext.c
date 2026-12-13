@@ -204,7 +204,7 @@ static int shift_both(const dfl_design *D, int nx, const double *x, double c, do
     det_warn("%s, rho = %g: the formula along parabolas leaves the table of the t-ratio unresolved here, and the values are taken from the normal average on the old engines", head, rho);
     double *F2 = malloc((nx + 1) * sizeof(double)), *f2 = malloc((nx + 1) * sizeof(double));
     int rc = mixture_both(D, nx, x, c, rho, c0, start, g0, 0, NAN, F2, f2, err, errlen);
-    if (!rc) { if (F) memcpy(F, F2, nx * sizeof(double)); if (f) memcpy(f, f2, nx * sizeof(double)); }
+    if (!rc && nx > 0) { if (F) memcpy(F, F2, nx * sizeof(double)); if (f) memcpy(f, f2, nx * sizeof(double)); }
     free(F2); free(f2);
     return rc;
 }

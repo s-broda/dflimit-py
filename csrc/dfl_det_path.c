@@ -470,6 +470,7 @@ static det_path *cpath(det_model_ref *mr, const det_tm *Mo, double c, double phi
         CP->wt[k] = h / M_PI;
     }
     CP->wt[0] /= 2;
+    free(CP->lP);                                   /* (path_alloc's buffer: rootpath_sparse has made its own) */
     CP->R = R; CP->lP = lP; CP->fx = FX; CP->minpos = mnp; CP->maxneg = mxn;
     CP->mref = mr; CP->Mo = &mr->Mo;
     dfl_lock(&CLOCK_); mr->refs++; dfl_unlock(&CLOCK_);

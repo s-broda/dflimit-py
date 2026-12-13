@@ -262,7 +262,7 @@ int dfl_det_pt_x(int kind, const dfl_design *D, int n, const double *q, double c
         rc = kind == 2 ? det_pt_cdf1(F, cbar, q[k], tl, &out[k], &E[k]) : det_pt_pdf1(F, cbar, q[k], tl, &out[k], &E[k]);
         if (rc) snprintf(err, errlen, "the point-optimal statistic: the single inversion failed at q = %g", q[k]);
     }
-    if (!rc) { pt_warn(kind == 2 ? "pt_cdf" : "pt_pdf", n, E, tl); if (errest) memcpy(errest, E, n * sizeof(double)); }
+    if (!rc) { pt_warn(kind == 2 ? "pt_cdf" : "pt_pdf", n, E, tl); if (errest && n > 0) memcpy(errest, E, n * sizeof(double)); }
     free(E); det_cf_free(F); det_model_free(&Mo); det_prep_free(P);
     return rc;
 }
