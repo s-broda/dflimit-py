@@ -167,8 +167,10 @@ static cdouble ncG_libm(cdouble Y, cdouble a, cdouble b1, cdouble b2, double *E)
     return acc;
 }
 /* the vectorizable version: the same sum in real arithmetic on arrays of length Nl, exp and sincos from dfl_vmath.h, so
- * that the compiler vectorizes the loops (NEON, SSE2; AVX2+FMA on Linux x86 through target_clones) */
-#if defined(__linux__) && defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+ * that the compiler vectorizes the loops (NEON, SSE2; AVX2+FMA on Linux x86 with glibc through target_clones; the
+ * clones are chosen at load time by an indirect function, which musl does not have, so that there the attribute is an
+ * error: __GLIBC__ is defined by the headers included above) */
+#if defined(__linux__) && defined(__GLIBC__) && defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
 #define DFL_CLONES __attribute__((target_clones("avx2,fma", "default")))
 #else
 #define DFL_CLONES

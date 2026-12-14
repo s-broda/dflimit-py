@@ -2,6 +2,13 @@
 
 ## 0.6.0 (unreleased)
 
+### The engine compiles with musl (14 December 2026)
+
+- A build from source on Linux with the musl C library (Alpine Linux) stopped at `dfl_gen.c`: one function of the C
+  engine is compiled in two versions, with and without AVX2, by the attribute `target_clones`, which needs indirect
+  functions, and musl has none. The attribute is now used with glibc only; with musl the version without AVX2 is
+  compiled. No value changes. (The wheels are built for glibc; there are none for musl.)
+
 ### Two repairs of the C engine (13 December 2026)
 
 - A memory leak in the general engine (the C engine of dflimit-matlab, `cpath` of `dfl_det_path.c`): about 22 KB were
