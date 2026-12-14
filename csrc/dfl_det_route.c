@@ -494,7 +494,11 @@ static int par_route_args(const char *fn, const dfl_spec *S, int engine, int met
 int dfl_engine_dist_ext(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified,
                         const dfl_vol *vol, double rho, double *out, char *err, size_t errlen)
 {
-    if (rho != 1) return dfl_engine_dist_ext_old(kind, n, x, S, c, c0, engine, method, verified, vol, rho, out, err, errlen);
+    if (rho != 1) {
+        int rc = dfl_engine_dist_ext_old(kind, n, x, S, c, c0, engine, method, verified, vol, rho, out, err, errlen);
+        if (!rc && kind == 2) det_cdf_clamp(n, out);
+        return rc;
+    }
     warn_entry();
     const char *fn = kind == 2 ? "ltratio_cdf" : "ltratio_pdf";
     if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
@@ -503,6 +507,7 @@ int dfl_engine_dist_ext(int kind, int n, const double *x, const dfl_spec *S, dou
     dfl_det_opts o; det_opts_of(&R, c0, verified, &o); o.vol = vol;
     int rc = det_par_dist(fn, kind, R.D, n, x, c, &o, out, err, errlen);
     spec_free(&R);
+    if (!rc && kind == 2) det_cdf_clamp(n, out);   /* (into [0, 1]: the rounding far in the tails, as dfl_det_dist) */
     return rc;
 }
 int dfl_engine_dist(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified, double *out, char *err, size_t errlen)

@@ -300,13 +300,22 @@ int det_par_quantile(const char *fn, const dfl_design *D, int n, const double *p
 }
 
 /* ---- the general engine's interface ---- */
+void det_cdf_clamp(int n, double *F)
+{
+    for (int k = 0; k < n; k++) { if (F[k] < 0) F[k] = 0; else if (F[k] > 1) F[k] = 1; }
+}
 int dfl_det_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o0, double *out, char *err, size_t errlen)
 {
     dfl_det_opts od; const dfl_det_opts *o = o0; if (!o) { dfl_det_defaults(&od); o = &od; }
-    if (o->rho != 1) return dfl_det_dist_old(kind, D, n, x, c, o, out, err, errlen);
-    det_warn_clear();
-    if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
-    return det_par_dist(kind == 2 ? "dist_cdf" : "dist_pdf", kind, D, n, x, c, o, out, err, errlen);
+    int rc;
+    if (o->rho != 1) rc = dfl_det_dist_old(kind, D, n, x, c, o, out, err, errlen);
+    else {
+        det_warn_clear();
+        if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
+        rc = det_par_dist(kind == 2 ? "dist_cdf" : "dist_pdf", kind, D, n, x, c, o, out, err, errlen);
+    }
+    if (!rc && kind == 2) det_cdf_clamp(n, out);
+    return rc;
 }
 int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o0, double *q, char *err, size_t errlen)
 {

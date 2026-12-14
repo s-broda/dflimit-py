@@ -192,6 +192,36 @@ def test_design_from_matrix():
         design_from_matrix(np.column_stack([X, 2 * X[:, 1]]))
 
 
+def test_design_jumps():
+    """the breaks at which a design jumps, by the engine's rule (dfl_design_jumps): the same answers as the C engine's
+    test (dfl_test_det.c), dfdet_jumps of the MATLAB programs and dfl_jumps of the R package"""
+    lev_slope = fdesign(lambda r: [1.0, r, float(r > 0.3), max(r - 0.7, 0.0)], [0.3, 0.7])
+    trig = fdesign(lambda r: [1.0, math.sin(2 * math.pi * r), math.cos(2 * math.pi * r)])
+    assert trig.npieces > 1                                     # (computational breaks)
+    cases = [(trend(1), []), (trend(-1), []), (perron("A", 0.3), [0.3]), (perron("B", 0.3), []),
+             (perron("C", 0.3), [0.3]), (lev_slope, [0.3]), (trig, []), (detrend_first(perron("C", 0.3)), [0.3]),
+             (detrend_first(perron("B", 0.3)), []), (perron("A", [0.25, 0.5, 0.75]), [0.25, 0.5, 0.75])]
+    for D, want in cases:
+        lam = D.jumps
+        assert isinstance(lam, np.ndarray) and lam.dtype == np.float64 and lam.ndim == 1, D
+        np.testing.assert_array_equal(lam, want, err_msg=repr(D))
+        with pytest.raises(ValueError):
+            lam[...] = 0.5                                      # (read-only)
+    with pytest.raises(AttributeError):
+        perron("A", 0.3).jumps = np.array([0.5])
+
+
+def test_cdf_in_the_unit_interval():
+    """far in the tails the distribution function stays in [0, 1] (the C engine sets the rounding's up to 1e-10 outside to
+    0 or 1; before, case DT with g0 = 1.5 at c = -50 gave F(-20) = -1.9e-12 and F(20) = 1 + 1.4e-12)"""
+    x = [-100.0, -50.0, -20.0, -10.0, 10.0, 20.0, 50.0, 100.0]
+    F = np.concatenate([ltratio_cdf(x, "DT", -50, g0=1.5), ltratio_cdf(x, "DG", 5, c0=2),
+                        dist_cdf(perron("A", 0.3), x, 5, c0=2)])
+    assert np.all((F >= 0) & (F <= 1))
+    np.testing.assert_array_equal(dist_cdf(trend(1), [-math.inf, math.inf]), [0.0, 1.0])
+    assert math.isnan(dist_cdf(trend(1), math.nan))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # the router and the keyword engine
 # ---------------------------------------------------------------------------------------------------------------------

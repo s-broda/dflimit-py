@@ -68,6 +68,12 @@ class Design:
         As the parameters.
     name : str
         The description.
+    jumps : numpy.ndarray
+        The break points at which the regressors jump (read-only; increasing, in (0, 1), possibly empty): the breaks
+        whose J(lambda) enters the law, as against kinks and the computational breaks of `fdesign`, `ltrend` and
+        `design_from_matrix`. The engine's own rule decides (``dfl_design_jumps``): a break jumps where the polynomials
+        of the two pieces differ at it by more than 1e-12 in absolute value for some regressor. The statistic
+        (``first``) does not matter.
 
     Examples
     --------
@@ -77,6 +83,10 @@ class Design:
     Design('Perron model C, lambda = 0.3': K = 4 regressors, 2 pieces of degree 1)
     >>> D.value(0.5)                          # (1, r, 1{r > 0.3}, (r - 0.3)+) at r = 0.5
     array([1. , 0.5, 1. , 0.2])
+    >>> D.jumps                               # a jump at 0.3; Perron's model B only has a kink there
+    array([0.3])
+    >>> dflimit.perron("B", 0.3).jumps
+    array([], dtype=float64)
     >>> E = dflimit.Design([0, 1], [[[1.0, 0.0], [0.0, 1.0]]], name="linear trend")
     >>> E == dflimit.trend(1)
     True
@@ -160,6 +170,11 @@ class Design:
     @property
     def name(self):
         return self._name
+
+    @property
+    def jumps(self):
+        """The break points at which the regressors jump (the engine's rule; see the class documentation)."""
+        return _readonly(np.frombuffer(_engine.design_jumps(self._tuple()), dtype=np.float64))
 
     def __eq__(self, other):
         if not isinstance(other, Design):

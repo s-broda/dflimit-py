@@ -548,6 +548,21 @@ done:
     PyMem_Free(out); design_release(&a);
     return res;
 }
+/* design_jumps(design) -> bytearray of the breaks at which the design jumps (increasing, possibly none):
+ * dfl_design_jumps, the engine's rule */
+static PyObject *py_design_jumps(PyObject *self, PyObject *args)
+{
+    PyObject *dt, *res = NULL;
+    double *out = NULL;
+    design_arg a;
+    if (!PyArg_ParseTuple(args, "O:design_jumps", &dt)) return NULL;
+    if (design_in(dt, &a)) return NULL;
+    if ((out = scratch(a.D.np > 1 ? a.D.np - 1 : 1, sizeof(double))) == NULL) goto done;
+    res = out_bytes(out, dfl_design_jumps(&a.D, out), sizeof(double));
+done:
+    PyMem_Free(out); design_release(&a);
+    return res;
+}
 
 /* ---- the user-level functions of the general engine ---- */
 /* the operations of det (the values at the points x, or the quantiles at the probabilities x) */
@@ -925,6 +940,7 @@ static PyMethodDef METHODS[] = {
     {"design_fdesign", py_design_fdesign, METH_VARARGS, "design_fdesign(f, K, breaks, tol, maxdeg, sub) -> design: dfl_design_fdesign"},
     {"design_value", py_design_value, METH_VARARGS, "design_value(design, r) -> the regressors at r: dfl_design_value"},
     {"design_regmat", py_design_regmat, METH_VARARGS, "design_regmat(design, n) -> the regressor matrix: dfl_design_regmat"},
+    {"design_jumps", py_design_jumps, METH_VARARGS, "design_jumps(design) -> the breaks at which the design jumps: dfl_design_jumps"},
     {"det", py_det, METH_VARARGS, "det(op, design, x, c, opts, p0, p1, p2, p3) -> (out, warning): the general engine"},
     {"det_moments", py_det_moments, METH_VARARGS, "det_moments(design, c, pmax, opts) -> (m, err, warning): dfl_det_moments"},
     {"det_empty", py_det_empty, METH_VARARGS, "det_empty() -> None: dfl_det_empty_caches"},

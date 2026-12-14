@@ -487,6 +487,13 @@ int dfl_design_detrend_first(const dfl_design *D, dfl_design *out, char *err, si
 /* the regressors at r (K values) and the n x K matrix d(t/n), t = 1..n (regmat) */
 void dfl_design_value(const dfl_design *D, double r, double *out);
 void dfl_design_regmat(const dfl_design *D, int n, double *X);
+/* the breaks at which the design jumps (jumps): the break points br[j], 0 < j < np, in increasing order, at which the
+ * polynomials of the two pieces differ at the break by more than DFL_JUMP_TOL in absolute value for some regressor (the
+ * largest absolute difference over the regressors; no scaling), the breaks whose J(lambda) enters the law (prep of
+ * DFDet.jl); the other breaks are kinks or computational breaks (fdesign).  Into lam (room for np - 1 values; NULL: the
+ * count only); returns their number, 0 without deterministic terms.  The statistic (first) does not matter */
+#define DFL_JUMP_TOL 1e-12
+int dfl_design_jumps(const dfl_design *D, double *lam);
 
 /* the options of the general engine's functions */
 #define DFL_START_ZERO 0
@@ -610,10 +617,12 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     with the parabolic transform on the line Im om = (1 - rho^2)/(2 rho^2), the Poisson average of the law's real-axis
  *     table (the shifted laws cached as the laws are); with verified = 1, rho = -1 and c outside the formula's range the
  *     old engines as before (below).
- * Non-finite x: 0 at -Inf, 1 (cdf) or 0 (density) at Inf, NaN at NaN.  With a numerator of rank one (no deterministic
- * terms, GLS detrending) and c0 > 0 the density is infinite at x* = -2 sqrt(lam c0) (lam = 1/2, or (1 + gamma0^2)/2 with
- * a fixed start), and Inf is returned there.  The quantiles: a bracket by doubling steps from x0 (NaN: -1.5), then
- * Newton's method safeguarded by bisection to |dx| < tol (NaN or <= 0: 1e-11). */
+ * Non-finite x: 0 at -Inf, 1 (cdf) or 0 (density) at Inf, NaN at NaN.  The distribution function is returned in [0, 1]
+ * (far in the tails the rounding left values up to about 1e-10 outside, which are set to 0 or 1; with any rho).  With a
+ * numerator of rank one (no deterministic terms, GLS detrending) and c0 > 0 the density is infinite at
+ * x* = -2 sqrt(lam c0) (lam = 1/2, or (1 + gamma0^2)/2 with a fixed start), and Inf is returned there.  The quantiles: a
+ * bracket by doubling steps from x0 (NaN: -1.5), then Newton's method safeguarded by bisection to |dx| < tol (NaN or
+ * <= 0: 1e-11). */
 #define DFL_PAR_CMAX 12.0
 #define DFL_PAR_CMAX_FIXED 4.0
 int dfl_det_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
@@ -801,7 +810,8 @@ int dfl_autoengine(int f, int model, int stat, double g0, double gls, double c, 
  * arguments engine and method must be DFL_ENGINE_AUTO (0) and 0: any other value is an error that names the removed choice
  * (they keep their meaning only with a normal component, rho != 1, in the _ext forms).  A case code with g0 != 0 must be
  * DK, DU or DT (model 1, 2, 3 with a zero start).  The router's choice of engine and method as before is in the _old
- * functions below, which the other functions of the router call. */
+ * functions below, which the other functions of the router call.  The distribution function is returned in [0, 1] (as
+ * dfl_det_dist; also by the _ext form with any rho). */
 int dfl_engine_dist(int kind, int n, const double *x, const dfl_spec *S, double c, double c0, int engine, int method, int verified, double *out, char *err, size_t errlen);
 int dfl_engine_icdf(int n, const double *p, const dfl_spec *S, double c, double c0, int engine, int method, double tol, double *q, char *err, size_t errlen);
 /* the old functions (before December 2026): method and verified as in dfl_dist, the engine by dfl_autoengine; the quantiles

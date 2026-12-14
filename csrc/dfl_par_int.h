@@ -71,4 +71,7 @@ int par_scache_size(void);           /* the shifted laws cached (eight at most; 
  * names the function in the messages.  The caller clears the warnings (det_warn_clear) */
 int det_par_dist(const char *fn, int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 int det_par_quantile(const char *fn, const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
+/* a distribution function returned to the user into [0, 1] (NaN kept): far in the tails the rounding of the methods leaves
+ * values up to about 1e-10 below 0 or above 1 (dfl_det_dist and dfl_engine_dist_ext apply it as their last step) */
+void det_cdf_clamp(int n, double *F);
 #endif

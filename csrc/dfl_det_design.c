@@ -374,6 +374,10 @@ static int jumps(const dfl_design *D, int n, const double *Cs, double thr, doubl
     }
     return nj;
 }
+int dfl_design_jumps(const dfl_design *D, double *lam)
+{
+    return D->K > 0 ? jumps(D, D->K, D->C, DFL_JUMP_TOL, lam, NULL) : 0;
+}
 /* the orthonormal basis of the span of the columns of the blocks F (np blocks of (deg + 1) x nF): p, g (np blocks of
  * (deg + 1) x p) and Phi (nF x p, F = Phi g on the span) */
 int det_ortho_basis(const dfl_design *D, int nF, const double *F, int *pp, double **gout, double **Phiout)
@@ -450,7 +454,7 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
     int K = D->K, np = D->np, d1 = D->deg + 1;
     det_prep *P = det_prep_new(D);
     double *jl = malloc(np * sizeof(double)), *Dl = malloc((size_t) np * imax(K, 1) * sizeof(double));
-    int nj = K > 0 ? jumps(D, K, D->C, 1e-12, jl, Dl) : 0;
+    int nj = K > 0 ? jumps(D, K, D->C, DFL_JUMP_TOL, jl, Dl) : 0;
     if (K == 0) {
         det_prep_rank1(P, 0.5);
         free(jl); free(Dl); *out = P; return 0;
@@ -522,7 +526,7 @@ int det_gls_directions(const dfl_design *D, double **Zout)
 {
     int K = D->K;
     double *Dl = malloc((size_t) D->np * imax(K, 1) * sizeof(double));
-    int nj = K > 0 ? jumps(D, K, D->C, 1e-12, NULL, Dl) : 0;
+    int nj = K > 0 ? jumps(D, K, D->C, DFL_JUMP_TOL, NULL, Dl) : 0;
     int m = 1 + nj;
     double *Mr = malloc((size_t) m * imax(K, 1) * sizeof(double)), *d0 = malloc(imax(K, 1) * sizeof(double));
     det_dval(D, 0.0, d0);
