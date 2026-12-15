@@ -180,8 +180,8 @@ static double line_end(dfl_prov *pv, double tau)
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* which designs, starts and options the line integral covers */
-/* whether d jumps at a break by more than 1e-9 times its size (the Chebyshev re-expansions of fdesign meet at their
- * computational breaks to about 1e-12) */
+/* whether d jumps at a break by more than 1e-9 times its size: the test of the line integral's reach, stricter than the
+ * jump rule of prep (dfl_design_jumps), so that a design whose pieces meet less closely than that goes to the paths */
 static int line_jumps(const dfl_design *D)
 {
     int K = D->K, d1 = D->deg + 1;

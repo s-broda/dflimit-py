@@ -358,25 +358,45 @@ static void dcoef(int deg, int n, const double *C, double *Dm)
 {
     for (int i = 0; i < n; i++) { for (int k = 0; k < deg; k++) Dm[k + i * (deg + 1)] = (k + 1) * C[k + 1 + i * (deg + 1)]; Dm[deg + i * (deg + 1)] = 0; }
 }
-/* the jumps of the columns of the blocks Cs (np blocks of (deg + 1) x n) at the breaks of D: the points with
- * max |jump| > thr into jl (and the jumps, n each, into Dl); returns their number */
-static int jumps(const dfl_design *D, int n, const double *Cs, double thr, double *jl, double *Dl)
+/* the jump rule (jumptol and jumpsizes of DFDet.jl; one rule for prep, prep_gls, prep_pt, prep_lm, detrend_first and
+ * dfl_design_jumps).  The jumps of the columns of the blocks Cs (np blocks of (deg + 1) x n) at the breaks of D: the points
+ * at which the difference of the two pieces exceeds, for some column i, DFL_JUMP_TOL times the range of the column (its
+ * largest less its smallest value at the ends of the pieces) and DFL_JUMP_ABS times its largest absolute value there (at
+ * least DFL_JUMP_ABS).  The pieces that fdesign re-expands about the left ends of its computational breaks meet to their
+ * rounding only, which is 1e-12 of the size of the regressor at degree 8 and 3e-8 at degree 30 (the Legendre basis of
+ * ltrend), and an absolute bound takes the rounding of a large regressor for jumps; the range and not the size, so that a
+ * constant added to a regressor does not hide its jump.  Leaving a jump below the bound out changes the law of the one-step
+ * statistic by about its relative size; under GLS detrending the limit drops a trend function that jumps, however little,
+ * and a jump that small is one the sample does not see.  The points into jl (and the jumps, n each, into Dl); returns
+ * their number */
+static int jumps(const dfl_design *D, int n, const double *Cs, double *jl, double *Dl)
 {
     int nj = 0, d1 = D->deg + 1;
+    double *tol = malloc(imax(n, 1) * sizeof(double));
+    for (int i = 0; i < n; i++) {
+        double lo = INFINITY, hi = -INFINITY;
+        for (int j = 0; j < D->np; j++) for (int e = 0; e < 2; e++) {
+            double v = evalpoly(D->br[j + e] - poff(D, j), Cs + ((size_t) j * n + i) * d1, d1);
+            lo = dmin(lo, v); hi = dmax(hi, v);
+        }
+        tol[i] = dmax(DFL_JUMP_ABS * dmax(1.0, dmax(fabs(lo), fabs(hi))), DFL_JUMP_TOL * (hi - lo));
+    }
     for (int j = 0; j < D->np - 1; j++) {
-        double lam = D->br[j + 1], mx = 0, *dl = Dl ? Dl + (size_t) nj * n : NULL, tmp[1];
+        double lam = D->br[j + 1], *dl = Dl ? Dl + (size_t) nj * n : NULL;
+        int is = 0;
         for (int i = 0; i < n; i++) {
             double v = evalpoly(lam - poff(D, j + 1), Cs + ((size_t) (j + 1) * n + i) * d1, d1) - evalpoly(lam - poff(D, j), Cs + ((size_t) j * n + i) * d1, d1);
-            mx = dmax(mx, fabs(v));
-            if (dl) dl[i] = v; else tmp[0] = v;
+            if (fabs(v) > tol[i]) is = 1;
+            if (dl) dl[i] = v;
         }
-        if (mx > thr) { if (jl) jl[nj] = lam; nj++; }
+        if (is) { if (jl) jl[nj] = lam; nj++; }
     }
+    free(tol);
     return nj;
 }
 int dfl_design_jumps(const dfl_design *D, double *lam)
 {
-    return D->K > 0 ? jumps(D, D->K, D->C, DFL_JUMP_TOL, lam, NULL) : 0;
+    return D->K > 0 ? jumps(D, D->K, D->C, lam, NULL) : 0;
 }
 /* the orthonormal basis of the span of the columns of the blocks F (np blocks of (deg + 1) x nF): p, g (np blocks of
  * (deg + 1) x p) and Phi (nF x p, F = Phi g on the span) */
@@ -454,7 +474,7 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
     int K = D->K, np = D->np, d1 = D->deg + 1;
     det_prep *P = det_prep_new(D);
     double *jl = malloc(np * sizeof(double)), *Dl = malloc((size_t) np * imax(K, 1) * sizeof(double));
-    int nj = K > 0 ? jumps(D, K, D->C, DFL_JUMP_TOL, jl, Dl) : 0;
+    int nj = K > 0 ? jumps(D, K, D->C, jl, Dl) : 0;
     if (K == 0) {
         det_prep_rank1(P, 0.5);
         free(jl); free(Dl); *out = P; return 0;
@@ -526,7 +546,7 @@ int det_gls_directions(const dfl_design *D, double **Zout)
 {
     int K = D->K;
     double *Dl = malloc((size_t) D->np * imax(K, 1) * sizeof(double));
-    int nj = K > 0 ? jumps(D, K, D->C, DFL_JUMP_TOL, NULL, Dl) : 0;
+    int nj = K > 0 ? jumps(D, K, D->C, NULL, Dl) : 0;
     int m = 1 + nj;
     double *Mr = malloc((size_t) m * imax(K, 1) * sizeof(double)), *d0 = malloc(imax(K, 1) * sizeof(double));
     det_dval(D, 0.0, d0);
@@ -583,7 +603,7 @@ static int prep_gls(const dfl_design *D, double cbar, det_prep **out, char *err,
         double lam = D->br[j + 1], mxd = 0, mxe = 0, mxs = 0;
         det_evblk(D, k, Cd, j + 1, lam, e1); det_evblk(D, k, Cd, j, lam, e2);
         for (int i = 0; i < k; i++) { mxd = dmax(mxd, fabs(e1[i] - e2[i])); mxe = dmax(mxe, fabs(e2[i])); }
-        if (!(mxd < 1e-9 * dmax(1.0, mxe))) { snprintf(err, errlen, "prep_gls: delta not continuous at %g", lam); rc = 1; break; }
+        if (!(mxd < 1e-5 * dmax(1.0, mxe))) { snprintf(err, errlen, "prep_gls: delta not continuous at %g", lam); rc = 1; break; }
         det_evblk(D, k, Cd1, j + 1, lam, e1); det_evblk(D, k, Cd1, j, lam, e2);
         for (int i = 0; i < k; i++) { vs[(size_t) nj * k + i] = e1[i] - e2[i]; mxs = dmax(mxs, fabs(e1[i] - e2[i])); }
         if (mxs > 1e-12) jl[nj++] = lam;

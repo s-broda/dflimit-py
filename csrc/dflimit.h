@@ -487,12 +487,14 @@ int dfl_design_detrend_first(const dfl_design *D, dfl_design *out, char *err, si
 /* the regressors at r (K values) and the n x K matrix d(t/n), t = 1..n (regmat) */
 void dfl_design_value(const dfl_design *D, double r, double *out);
 void dfl_design_regmat(const dfl_design *D, int n, double *X);
-/* the breaks at which the design jumps (jumps): the break points br[j], 0 < j < np, in increasing order, at which the
- * polynomials of the two pieces differ at the break by more than DFL_JUMP_TOL in absolute value for some regressor (the
- * largest absolute difference over the regressors; no scaling), the breaks whose J(lambda) enters the law (prep of
- * DFDet.jl); the other breaks are kinks or computational breaks (fdesign).  Into lam (room for np - 1 values; NULL: the
- * count only); returns their number, 0 without deterministic terms.  The statistic (first) does not matter */
-#define DFL_JUMP_TOL 1e-12
+/* the breaks at which the design jumps (jumps): the break points br[j], 0 < j < np, in increasing order, at which some
+ * regressor's values on the two sides differ by more than DFL_JUMP_TOL times that regressor's range (its largest less its
+ * smallest value at the ends of the pieces) and by more than DFL_JUMP_ABS times its largest absolute value there (at least
+ * DFL_JUMP_ABS), the breaks whose J(lambda) enters the law (prep of DFDet.jl); the other breaks are kinks or computational
+ * breaks (fdesign, ltrend).  Into lam (room for np - 1 values; NULL: the count only); returns their number, 0 without
+ * deterministic terms.  The statistic (first) does not matter */
+#define DFL_JUMP_TOL 1e-6
+#define DFL_JUMP_ABS 1e-12
 int dfl_design_jumps(const dfl_design *D, double *lam);
 
 /* the options of the general engine's functions */

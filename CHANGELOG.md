@@ -2,10 +2,13 @@
 
 ## 0.6.0 (unreleased)
 
-### The breaks at which a design jumps (14 December 2026)
+### The breaks at which a design jumps (14 and 15 December 2026)
 
-- `Design.jumps`: the break points at which the regressors jump, by the C engine's own rule (`dfl_design_jumps`, a
-  difference above 1e-12 between the two pieces for some regressor); kinks and computational breaks are left out.
+- `Design.jumps`: the break points at which the regressors jump, by the C engine's own rule (some regressor's values on
+  its two sides differ by more than 1e-6 of that regressor's range); kinks and computational breaks are left out, also
+  those of a Legendre basis of high degree (`ltrend(p)` with p >= 8) and of a regressor with large values, which the
+  engine's earlier rule (1e-12 in absolute value) took for jumps. The law of the one-step statistic does not change by
+  that (to 1e-11); the GLS law of `ltrend(16)`, an error before, is computed.
 - The distribution function is returned in [0, 1]: far in the tails the rounding left values up to about 1e-10 below 0
   or above 1 in `dist_cdf` and `ltratio_cdf` (1 + 1.1e-10 with a fixed start at c = -300), which the C engine now sets
   to 0 or 1.

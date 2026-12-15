@@ -71,8 +71,8 @@ class Design:
     jumps : numpy.ndarray
         The break points at which the regressors jump (read-only; increasing, in (0, 1), possibly empty): the breaks
         whose J(lambda) enters the law, as against kinks and the computational breaks of `fdesign`, `ltrend` and
-        `design_from_matrix`. The engine's own rule decides (``dfl_design_jumps``): a break jumps where the polynomials
-        of the two pieces differ at it by more than 1e-12 in absolute value for some regressor. The statistic
+        `design_from_matrix`. The engine's own rule decides (``dfl_design_jumps``): a break jumps where the values
+        of some regressor on its two sides differ by more than 1e-6 of the range of that regressor. The statistic
         (``first``) does not matter.
 
     Examples

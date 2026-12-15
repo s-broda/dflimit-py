@@ -200,7 +200,10 @@ def test_design_jumps():
     assert trig.npieces > 1                                     # (computational breaks)
     cases = [(trend(1), []), (trend(-1), []), (perron("A", 0.3), [0.3]), (perron("B", 0.3), []),
              (perron("C", 0.3), [0.3]), (lev_slope, [0.3]), (trig, []), (detrend_first(perron("C", 0.3)), [0.3]),
-             (detrend_first(perron("B", 0.3)), []), (perron("A", [0.25, 0.5, 0.75]), [0.25, 0.5, 0.75])]
+             (detrend_first(perron("B", 0.3)), []), (perron("A", [0.25, 0.5, 0.75]), [0.25, 0.5, 0.75]),
+             (ltrend(8), []), (ltrend(20), []), (ltrend(30), []), (fdesign(lambda r: [1.0, math.exp(20 * r)]), []),
+             (fdesign(lambda r: [1.0, 1e8 + (r > 0.5)], [0.5]), [0.5])]
+    assert ltrend(8).npieces > 1
     for D, want in cases:
         lam = D.jumps
         assert isinstance(lam, np.ndarray) and lam.dtype == np.float64 and lam.ndim == 1, D
