@@ -39,6 +39,19 @@ void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
 double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
 double par_unres(const par_law *Q, int sg);
+/* (checks) the guard's checks at the nodes with a fixed start (expchk): the largest error of the exponent from the stored
+ * coefficients against the linear system's (Q.chk), and the largest log of the transform's modulus (Q.lphi, at least 0);
+ * both 0 without a fixed start.  The guard trips above CHKMAX = 1e-9 and PHIMAX = 1e-8 (NaN trips it) */
+double par_chk(const par_law *Q);
+double par_lphi(const par_law *Q);
+/* which of the guard's checks failed, in the words of its warning ("leaves its table unresolved", "does not reproduce the
+ * fixed start's exponent at its nodes", "has a transform of modulus above one", joined by " and "; guardwhy) */
+void par_guardwhy(const par_law *Q, char *buf, size_t len);
+/* (tests only, not thread-safe: call between evaluations and empty the caches, dfl_det_empty_caches, after it) ncirc = 0
+ * takes the fixed start's numerator from the one circle, as before 19 December 2026 (NCIRC of DFPar.jl), 1 from several (the
+ * default); chkmax, phimax the guard's thresholds of the nodes' checks (CHKMAX, PHIMAX; NaN: the defaults 1e-9 and 1e-8, or
+ * those of -DPAR_CHKMAX, -DPAR_PHIMAX) */
+void par_test_set(int ncirc, double chkmax, double phimax);
 #define PAR_NTHR 16
 /* the references to a cached law (the cache's, and one for each shifted law built on it): released at the last */
 void par_law_retain(par_law *Q);

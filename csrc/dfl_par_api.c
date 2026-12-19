@@ -2,8 +2,9 @@
  * formula along parabolas (dfl_par.c; par_dist, par_quantile, par_verify, par_law and the cache of laws at the end of
  * src/DFPar.jl of DFLimit.jl): dfl_det_dist and dfl_det_quantile, and the core that the router's dfl_engine_dist,
  * dfl_engine_icdf and their _ext forms call (dfl_det_route.c).  One method for every design, c and c0: no choice of method
- * or engine; c <= DFL_PAR_CMAX = 12; verified = 1 a second evaluation by the old checked engines; the guard (a table left
- * unresolved) hands values to the old engines by a fixed rule with a warning.  The old functions are dfl_det_dist_old,
+ * or engine; c <= DFL_PAR_CMAX = 12; verified = 1 a second evaluation by the old checked engines (NaN where the two differ by
+ * more than vtol); the guard (a table left unresolved, or with a fixed start the nodes' checks failed) hands values to the
+ * old engines by a fixed rule with a warning.  The old functions are dfl_det_dist_old,
  * dfl_det_quantile_old (dfl_det_api.c) and the router's _old functions. */
 #include "dfl_par_int.h"
 
@@ -21,7 +22,9 @@ static const char *case_name(int model, int stat)
 static int norm_start(int start, double gamma0) { return start == DFL_START_FIXED && gamma0 == 0 ? DFL_START_ZERO : start; }
 
 /* ---- the guard (handval of DFPar.jl): the classical (low-rank) engine for a classical design, the general engine's
- * inversion on paths otherwise or where the classical one refuses; a warning (once a call) that names the case ---- */
+ * inversion on paths otherwise or where the classical one refuses; a warning (once a call) that names the case and which of
+ * the guard's checks failed (par_guardwhy); where the inversion on paths has no value either (NaN), NaN with a second
+ * warning (once a call) ---- */
 int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen)
 {
     par_law_count(Q);
@@ -29,6 +32,7 @@ int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen
     par_law_ident(Q, &D, &c, &start, &gamma0, &gls, &vol, &model);
     double c0 = par_law_c0(Q);
     int st = norm_start(start, gamma0);
+    char why[200]; par_guardwhy(Q, why, sizeof why);
     char head[400];
     int k = snprintf(head, sizeof head, "the t-ratio's distribution, a design of %d regressors on %d pieces%s", D->K, D->np, D->first ? " (detrended first)" : "");
     if (model && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, " (case %s)", case_name(model, st == DFL_START_STAT));
@@ -39,15 +43,22 @@ int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen
     if (model) {
         char e2[512]; dfl_spec S = {NULL, model, st, st == DFL_START_FIXED ? gamma0 : 0.0, NAN};
         if (dfl_engine_dist_old(kind, 1, &q, &S, c, c0, DFL_ENGINE_CLASSICAL, 0, 0, v, e2, sizeof e2) == 0) {
-            det_warn("%s: the formula along parabolas leaves its table unresolved here, and values are taken from the classical engine", head);
+            det_warn("%s: the formula along parabolas %s here, and values are taken from the classical engine", head, why);
             return 0;
         }
     }
     dfl_det_opts o; dfl_det_defaults(&o);
     o.c0 = c0; o.start = start; o.gamma0 = gamma0; o.gls = gls; o.vol = vol;
     if (dfl_det_dist_old(kind, D, 1, &q, c, &o, v, err, errlen)) return 1;
-    det_warn("%s: the formula along parabolas leaves its table unresolved here, and values are taken from the general engine's inversion on paths%s", head,
+    det_warn("%s: the formula along parabolas %s here, and values are taken from the general engine's inversion on paths%s", head, why,
              st == DFL_START_FIXED && !vol && c > 0 ? " (documented to 3.2e-6 only for a fixed start above the unit root)" : "");
+    /* (the inversion on paths can fail where the formula's guard trips: then there is no value, and a warning says so; once a
+     * call, at the first such x) */
+    if (isnan(*v)) {
+        const char *cw = dfl_det_warning();
+        if (!(cw && strstr(cw, "returns no value here either")))
+            det_warn("%s, x = %.15g: the general engine's inversion on paths returns no value here either; NaN is returned", head, q);
+    }
     return 0;
 }
 
@@ -228,13 +239,20 @@ static int par_check(const char *fn, const dfl_design *D, double c, const dfl_de
 }
 
 /* ---- verified = 1: the values a second time by the old checked evaluation (par_verify): the classical engine with
- * verified = 1 for a classical case without vol, the general engine's checked inversion otherwise; a warning where the two
- * differ by more than vtol (the density relative to max(1, f)); where the old engines refuse, an error ---- */
-static int par_verify(const char *fn, int kind, int n, const double *v, const dfl_design *D, const double *xs, double c, const dfl_det_opts *o, char *err, size_t errlen)
+ * verified = 1 for a classical case without vol, the general engine's checked inversion otherwise.  Where the two differ by
+ * more than vtol (the density relative to max(1, f)), or the second evaluation has no value (NaN), the value is not
+ * verified: bad[k] = 1 there (the caller returns NaN), and a warning names the largest difference with both values, and one
+ * the arguments at which the second evaluation has no value.  (Until 19 December 2026 the formula's value was returned with
+ * the warning; in the laws with a fixed start and two breaks or more that were wrong then, it was the wrong one of the two.
+ * Neither value is the checked one when they differ, so none is returned; a larger vtol accepts a looser agreement.)  Where
+ * the old engines refuse the case, an error.  *nbad: the number of values not verified ---- */
+static int par_verify(const char *fn, int kind, int n, const double *v, const dfl_design *D, const double *xs, double c, const dfl_det_opts *o,
+                      unsigned char *bad, int *nbad, char *err, size_t errlen)
 {
     int st = norm_start(o->start, o->gamma0);
     int cas = o->vol ? 0 : par_classical_model(D, st, o->gls);
     double *w = malloc((n + 1) * sizeof(double)); char e2[1024]; int rc;
+    *nbad = 0;
     det_warn_hold(1);
     if (cas) {
         dfl_spec S = {NULL, cas, st, st == DFL_START_FIXED ? o->gamma0 : 0.0, NAN};
@@ -245,18 +263,24 @@ static int par_verify(const char *fn, int kind, int n, const double *v, const df
     }
     det_warn_hold(0);
     if (rc) { snprintf(err, errlen, "%s: verified = 1: there is no second evaluation of this case (the old engines refuse it: %s)", fn, e2); free(w); return 1; }
-    /* (the largest difference, NaN counted as the largest, as argmax of DFLimit.jl) */
-    int kmax = 0; double dmx = -1;
+    /* (a NaN argument stays NaN without a warning; the largest difference among the values that differ, and the count of
+     * those at which the second evaluation has no value) */
+    int kmax = -1, nd = 0, nn = 0, kn = -1; double dmx = -1;
     for (int k = 0; k < n; k++) {
         double d = fabs(v[k] - w[k]) / (kind == 1 ? dmax(1.0, fabs(w[k])) : 1.0);
-        if (isnan(d)) { kmax = k; dmx = NAN; break; }
-        if (d > dmx) { dmx = d; kmax = k; }
+        bad[k] = !(d <= o->vtol) && !(isnan(v[k]) && isnan(w[k]) && isnan(xs[k]));
+        if (!bad[k]) continue;
+        (*nbad)++;
+        if (!isnan(d)) { nd++; if (d > dmx) { dmx = d; kmax = k; } }
+        if (isnan(w[k]) && !isnan(v[k])) { nn++; if (kn < 0) kn = k; }
     }
-    if (n > 0 && dmx > o->vtol) {
-        char eng[64]; if (cas) snprintf(eng, sizeof eng, "the classical engine (case %s, verified = 1)", case_name(cas, st == DFL_START_STAT));
-        det_warn("%s, verified = 1: the formula along parabolas and %s differ by %.3g at x = %.17g (%.17g and %.17g), more than vtol = %g; the formula's value is returned",
-                 fn, cas ? eng : "the general engine's checked inversion on paths", dmx, xs[kmax], v[kmax], w[kmax], o->vtol);
-    }
+    char eng[64]; if (cas) snprintf(eng, sizeof eng, "the classical engine (case %s, verified = 1)", case_name(cas, st == DFL_START_STAT));
+    const char *en = cas ? eng : "the general engine's checked inversion on paths";
+    if (kmax >= 0)
+        det_warn("%s, verified = 1: the formula along parabolas and %s differ by %.3g at x = %.17g (%.17g and %.17g), more than vtol = %g; NaN is returned at the %d argument%s where they differ by more",
+                 fn, en, dmx, xs[kmax], v[kmax], w[kmax], o->vtol, nd, nd == 1 ? "" : "s");
+    if (nn > 0)
+        det_warn("%s, verified = 1: %s has no value at %d argument%s (the first: x = %.17g); NaN is returned there", fn, en, nn, nn == 1 ? "" : "s", xs[kn]);
     free(w);
     return 0;
 }
@@ -273,10 +297,13 @@ int det_par_dist(const char *fn, int kind, const dfl_design *D, int n, const dou
     dfl_unlock(&LAWLOCK);
     det_warn_hold(0);
     if (!rc && o->verified) {
-        double *xf = malloc((n + 1) * sizeof(double)), *vf = malloc((n + 1) * sizeof(double)); int m = 0;
-        for (int k = 0; k < n; k++) if (isfinite(x[k]) && !(kind == 1 && isinf(out[k]))) { xf[m] = x[k]; vf[m++] = out[k]; }
-        rc = par_verify(fn, kind, m, vf, D, xf, c, o, err, errlen);
-        free(xf); free(vf);
+        /* (the finite arguments, and not the density's infinite value at x*: NaN where the check fails) */
+        double *xf = malloc((n + 1) * sizeof(double)), *vf = malloc((n + 1) * sizeof(double)); int *kf = malloc((n + 1) * sizeof(int));
+        unsigned char *bad = malloc(n + 1); int m = 0, nb;
+        for (int k = 0; k < n; k++) if (isfinite(x[k]) && !(kind == 1 && isinf(out[k]))) { xf[m] = x[k]; vf[m] = out[k]; kf[m++] = k; }
+        rc = par_verify(fn, kind, m, vf, D, xf, c, o, bad, &nb, err, errlen);
+        if (!rc) for (int i = 0; i < m; i++) if (bad[i]) out[kf[i]] = NAN;
+        free(xf); free(vf); free(kf); free(bad);
     }
     return rc;
 }
@@ -295,7 +322,13 @@ int det_par_quantile(const char *fn, const dfl_design *D, int n, const double *p
     for (int k = 0; k < n && !rc; k++) rc = par_quantile1(Q, p[k], x0, tol, &q[k], err, errlen);
     dfl_unlock(&LAWLOCK);
     det_warn_hold(0);
-    if (!rc && o->verified) rc = par_verify(fn, 2, n, p, D, q, c, o, err, errlen);
+    if (!rc && o->verified) {
+        /* (F at the quantiles by the old checked evaluation against p: NaN for a quantile whose check fails) */
+        unsigned char *bad = malloc(n + 1); int nb;
+        rc = par_verify(fn, 2, n, p, D, q, c, o, bad, &nb, err, errlen);
+        if (!rc) for (int k = 0; k < n; k++) if (bad[k]) q[k] = NAN;
+        free(bad);
+    }
     return rc;
 }
 

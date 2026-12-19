@@ -132,11 +132,13 @@ zero start.
 
 ``verified=True`` computes every value a second time by the old checked engines (the classical engine's checked
 computation for the cases DK, DU, DT, SK, SU, ST, DG without ``vol``, the general engine's checked inversion on paths
-otherwise), gives a ``RuntimeWarning`` where the two differ by more than 1e-9 (the density relative to max(1, f)) and
-returns the formula's values; where the old engines refuse the case (a fixed start outside the region in which they are
-checked, for instance), it raises a ``ValueError``. Where the formula leaves its table unresolved (a few fixed starts
-with a large \\|c g0\\|), the value is taken from the old engines by a fixed rule (the classical engine for a classical
-case, the general engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case.
+otherwise); where the two differ by more than 1e-9 (the density relative to max(1, f)) it gives a ``RuntimeWarning``
+that names both values and returns NaN there, since neither is then the checked value; where the old engines refuse
+the case (a fixed start outside the region in which they are checked, for instance), it raises a ``ValueError``. Where
+the formula leaves its table unresolved (a few fixed starts with a large \\|c g0\\|), or where with a fixed start the
+coefficients stored at a node of its grid do not reproduce the transform there (a check made when the law is set up),
+the value is taken from the old engines by a fixed rule (the classical engine for a classical case, the general
+engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason.
 
 With a numerator of rank one (case DK, a design without deterministic terms, GLS detrending) and ``c0 > 0`` the density
 is infinite at x* = -2 sqrt(lam c0), lam = 1/2 (or (1 + g0^2)/2 with a fixed start), and ``inf`` is returned there.
@@ -217,7 +219,7 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     -----
     RuntimeWarning
         Where the guard hands values to the old engines and, with ``verified=True``, where the second evaluation
-        differs (see Notes).
+        differs (NaN is returned there; see Notes).
 
     Raises
     ------
@@ -357,7 +359,7 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, 
     -----
     RuntimeWarning
         As `ltratio_cdf`; with ``verified=True`` where the distribution function at a quantile by the old checked
-        engines differs from ``p`` by more than 1e-9.
+        engines differs from ``p`` by more than 1e-9 (the quantile returned is then NaN).
 
     Raises
     ------

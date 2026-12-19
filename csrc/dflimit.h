@@ -608,13 +608,20 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     removed); o->rule, o->phi, o->hfac (the rules of the old inversion on paths) apply to the check of verified = 1 only
  *     and are an error otherwise; o->n, o->ntail are an error.
  *   - o->verified = 1: every value a second time by the old checked engines (the classical engine with verified = 1 for a
- *     classical case DK, DU, DT, SK, SU, ST, DG without vol, the general engine's checked inversion on paths otherwise), a
- *     warning (dfl_det_warning) where the two differ by more than o->vtol (the density relative to max(1, f)); the
- *     formula's values are returned; where the old engines refuse the case, an error ("there is no second evaluation").
+ *     classical case DK, DU, DT, SK, SU, ST, DG without vol, the general engine's checked inversion on paths otherwise).
+ *     Where the two agree within o->vtol (the density relative to max(1, f)) the formula's values are returned; where they
+ *     differ by more, or the second evaluation has no value, NaN is returned there, with a warning (dfl_det_warning) that
+ *     names the largest difference, both values, vtol and the number of such arguments (until 19 December 2026 the
+ *     formula's value was returned with the warning); a quantile whose check fails is NaN.  Where the old engines refuse
+ *     the case, an error ("there is no second evaluation").
  *   - The guard: where the method leaves its table of Psi unresolved beyond 5e-9 (a few fixed starts with a large
- *     |c gamma0|), the value is taken from the old engines by a fixed rule (the classical engine for a classical case,
- *     the general engine's inversion on paths otherwise or where the classical one refuses), with a warning that names
- *     the case.
+ *     |c gamma0|), or, with a fixed start, where the exponent s N(s)/P(s) from the coefficients stored at a node differs
+ *     from the direct evaluation by more than 1e-9 or the transform from them has a modulus above exp(1e-8) (the nodes'
+ *     checks at s = +-i u from below the smallest pole to far beyond the largest, at the set-up of the law; they cost 4 to 6
+ *     per cent of the set-up of a law with a fixed start and nothing otherwise), the value is taken from the old engines
+ *     by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
+ *     where the classical one refuses), with a warning that names the case and the check that failed; where the inversion
+ *     on paths has no value either, NaN with a second warning.
  *   - The laws built are kept in a cache of eight (dfl_det_empty_caches empties it), behind a lock that an evaluation
  *     holds; a vector of PAR_NTHR = 16 points or more is spread over the threads (dfl_nworkers).
  *   - o->rho != 1 (a normal component) goes through dfl_det_dist_old and dfl_det_quantile_old with every option, whose
@@ -641,7 +648,8 @@ int dfl_det_dist_old(int kind, const dfl_design *D, int n, const double *x, doub
  * (dist_both of DFDet.jl): the values of dfl_det_dist (kinds 2 and 1, method paths) bit for bit, one evaluation by the rule
  * of DFL_RULE_AUTO; o supplies c0, the start, gamma0 and gls only.  F ends with the final check */
 int dfl_det_dist_both(const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *F, double *f, char *err, size_t errlen);
-/* the p-quantiles (dist_quantile) by the formula along parabolas (above); verified = 1 checks F(q) = p by the old engines */
+/* the p-quantiles (dist_quantile) by the formula along parabolas (above); verified = 1 checks F(q) = p by the old engines
+ * (NaN where they differ by more than vtol, with a warning) */
 int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
 /* the guard's count: the values that the cached law of (D, c, o: c0, the start, gamma0, gls, vol) has handed to the old
  * engines so far (Q.neng of DFPar.jl), or -1 where that law is not in the cache; a caller takes the difference around a

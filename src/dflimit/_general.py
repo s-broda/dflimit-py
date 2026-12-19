@@ -143,7 +143,7 @@ RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "fine
 PAR_VERIFIED_DOC = """verified : bool, default False
         False: the formula's values; True: also a second evaluation by the old checked engines (the classical engine for
         a classical case, the general engine's checked inversion on paths with the rule ``rule`` otherwise), with a
-        ``RuntimeWarning`` where the two differ by more than 1e-9 (the density relative to max(1, f)); a ``ValueError``
+        ``RuntimeWarning`` and NaN where the two differ by more than 1e-9 (the density relative to max(1, f)); a ``ValueError``
         where the old engines refuse the case."""
 
 PAR_RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "finestep"}, default "auto"

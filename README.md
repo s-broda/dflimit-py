@@ -109,8 +109,8 @@ the coefficient statistic, the ADFmax statistic, the regions except the parabola
 form, the power envelope, the point-optimal, LM and M statistics) are computed as before, and for them the sections
 below still apply; a normal component (`rho != 1`) is computed by the same formula with the shift of the argument (see
 "A normal component" below), and by the previous engines only with `method` `"lines"` or `"mixture"`,
-`verified=True`, `rho = -1`, or c outside the formula's range. `verified=True` adds a second evaluation by the previous checked engines and warns where the two differ by more
-than 1e-9; it is an error where those engines refuse the case. And where the table of a law is not resolved (in a sweep of the package's range only at
+`verified=True`, `rho = -1`, or c outside the formula's range. `verified=True` adds a second evaluation by the previous checked engines; where the two differ by more
+than 1e-9 it warns and returns NaN; it is an error where those engines refuse the case. And where the guard of a law trips (with a fixed start, the exponent of the transform not reproduced at a node of its grid; or its table not resolved, in a sweep of the package's range only at
 arguments within 1e-7 of zero for a fixed start with c0 = 0 and |c g0| of 750 and more), the
 value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
 error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 4: beyond, the tables of some designs fail,

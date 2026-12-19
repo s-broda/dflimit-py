@@ -19,6 +19,19 @@
 - Laws with a zero or a stationary start do not change. The other laws with a fixed start change by less than 1e-10.
 - Eight such laws are in the reference values (`tests/ref/par_ref.txt`, cases 289 to 296): the tests passed with the
   error before, and fail with it now.
+- The guard now looks at the transform itself. With a fixed start, when a law is set up, each node of its grid compares
+  the exponent of the start's term from its stored coefficients with a direct evaluation, at up to fourteen arguments,
+  and looks at the modulus of the transform there, which cannot exceed one. A law in which the first differs by more
+  than 1e-9, or the second exceeds one by more than 1e-8, is handed to the old engines with a warning that names the
+  reason, as a law with an unresolved table is. In 720 laws with a fixed start (up to six breaks, c from -30 to 4) the
+  first read 2e-11 at most, and it trips on the error above. The checks cost 4 to 6 per cent of the set-up of a law
+  with a fixed start and nothing for the other laws; values do not change. Proposed by Raymond Kan.
+- `verified = True` no longer returns the formula's value where the two evaluations differ by more than 1e-9: it returns
+  NaN at those arguments, with the warning that names both values, and a quantile whose check fails is NaN. In the
+  laws above the value returned until now was the wrong one of the two. Where the second evaluation has no value the
+  result is NaN as well, with a warning.
+- Where the guard hands a value to the old engines and their inversion on paths has no value either, the result is NaN
+  with a second warning.
 
 ### The breaks at which a design jumps (14 and 15 December 2026)
 

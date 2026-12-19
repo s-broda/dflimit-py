@@ -72,6 +72,23 @@
 #else
 #define UNRESMAX PAR_UNRESMAX
 #endif
+/* the guard's checks at the nodes with a fixed start (expchk): the exponent from the stored coefficients against the linear
+ * system's, at most CHKMAX (624 laws with a fixed start, c from -30 to 4, up to eight breaks: 1.5e-11 at most; the ten laws
+ * that were wrong until 19 December 2026 by the one circle: 3.9e-8 to 3.4e-3), and the log of the transform's modulus, at
+ * most PHIMAX (the weaker check: above it in three of those ten laws only); -DPAR_CHKMAX=<v>, -DPAR_PHIMAX=<v> override them,
+ * and par_test_set (dfl_par_int.h) changes them, and restores the one circle of before (NCIRC = 0), for the tests */
+#ifndef PAR_CHKMAX
+#define PAR_CHKMAX 1e-9
+#endif
+#ifndef PAR_PHIMAX
+#define PAR_PHIMAX 1e-8
+#endif
+static double CHKMAX = PAR_CHKMAX, PHIMAX = PAR_PHIMAX;
+static int NCIRC = 1;                /* (nodedata; 0: the start's numerator from the one circle, as before 19 December 2026) */
+void par_test_set(int ncirc, double chkmax, double phimax)
+{
+    NCIRC = ncirc != 0; CHKMAX = isnan(chkmax) ? PAR_CHKMAX : chkmax; PHIMAX = isnan(phimax) ? PAR_PHIMAX : phimax;
+}
 static const double BASES[NB + 1] = {-45.0, -21.0, -12.0, -8.0, -5.0, -2.0, 1.0, 4.0, 7.0, 12.0, 18.0, 27.0, 36.0, 45.0, 54.0};
 
 /* the number of a[i] <= x (Julia's searchsortedlast, from 1; 0 below a[0]) and the first index with a[i] >= x (searchsortedfirst,
@@ -402,6 +419,8 @@ struct par_law {
     cdouble *mu0;
     double cmin;
     cdouble *pkY, *pkR; char *pkok;   /* the peak's root at the nodes: z^2 mu_1, R = P/(1 - mu_1 s) (r x nz), panel ok (peakroots; NULL: none) */
+    double chk, lphi;                 /* a fixed start: the nodes' checks (expchk), the exponent's error and the log of the
+                                       * transform's modulus, the largest (0 without a fixed start) */
     /* the identity (for the guard): the design, c, the regimes, the start */
     dfl_design D; double c, cminv; int start; double gamma0, gls, c0id;
     int hasvol; dfl_vol vol; double *vbr, *vom, *vc;
@@ -420,11 +439,12 @@ typedef struct {
     const par_law *Q;
     det_work W; det_vwork V; det_swork S;
     det_fixt *fx; cdouble *mu, *Bf, *vals, *Cc;
+    double ck[2];                     /* (nodedata with a fixed start: the largest of the nodes' checks, expchk, so far) */
     char buf[DET_WORK_STACK];
 } ptw;
 static int ptw_init(ptw *w, const par_law *Q)
 {
-    w->Q = Q; int rr = Q->rr;
+    w->Q = Q; int rr = Q->rr; w->ck[0] = w->ck[1] = 0.0;
     w->fx = NULL; w->mu = malloc(rr * sizeof(cdouble)); w->Bf = malloc(rr * (rr + 2) * sizeof(cdouble)); w->vals = malloc(rr * sizeof(cdouble));
     w->Cc = malloc((rr + 1) * sizeof(cdouble));
     if (Q->hasMo && Q->Mo.start == 1) w->fx = det_fixt_alloc(Q->r);
@@ -446,8 +466,47 @@ static int ptw_parts(ptw *w, cdouble t, cdouble *ld, cdouble *mu, det_fixt *fx)
     cdouble th;
     return det_mgfparts(&w->W, Q->cc, t, &th, ld, mu, fx);
 }
+/* (Julia's max of the nodes' checks: a NaN stays) */
+static double upnan(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (a > b ? a : b); }
+/* the checks of a node's coefficients with a fixed start (expchk), at s = +-i u (the sign alternating), u on a geometric grid
+ * from below the smallest pole 1/|mu_1| to above the largest (ratio 4, 14 points at most) and far beyond it (where the
+ * leading coefficients alone are left):
+ * (1) the exponent s N(s)/P(s) from the stored coefficients (Horner, as the panels evaluate it) against E1(s) from the linear
+ *     system (det_fixE1): the largest g0^2 |s N/P - E1| min(1, |phi(s)|), phi the transform there (the error that the
+ *     difference leaves in the transform; near a pole of E1 on the far side the difference is large and phi is zero);
+ * (2) the modulus of the transform from the stored coefficients, which is a characteristic function at these arguments: the
+ *     largest log |phi(s)| (at most zero up to rounding).
+ * A wrong coefficient of N or of P shows here whatever its cause; the table's own indicator (unres) measures the smoothness
+ * of Psi and does not see an error that varies smoothly.  The cost is one r x r linear system a point, at the set-up of the
+ * law and with a fixed start only; nothing is added to the panels' sums.  The two raise ck[0] and ck[1] (a NaN stays) */
+static void expchk(ptw *w, const cdouble *C, const cdouble *Nc, const cdouble *mu, int r, cdouble ld, cdouble cf, double g02, double *ck)
+{
+    if (g02 == 0) return;
+    double amax = 0; int nanmu = 0;
+    for (int k = 0; k < r; k++) { double a = cabs(mu[k]); if (isnan(a)) nanmu = 1; else if (a > amax) amax = a; }
+    if (nanmu || !(amax > 0)) return;                /* (Julia's maximum: NaN, and no check) */
+    double amin = amax;
+    for (int k = 0; k < r; k++) { double a = cabs(mu[k]); if (a > 1e-12 * amax && a < amin) amin = a; }
+    double le = -creal(ld) / 2 + g02 * creal(cf);    /* log |E z| of the node */
+    double u = 0.25 / amax, top = 64 / amin, worst = ck[0], lphi = ck[1];
+    for (int n = 1;; n++) {
+        int last = u >= top || n >= 14;
+        if (last) u = (u > top ? u : top) * 1e3;
+        cdouble s = CPX(0.0, n % 2 ? u : -u);
+        cdouble Pv = C[r]; for (int m = r - 1; m >= 0; m--) Pv = cadd(cmul(Pv, s), C[m]);
+        cdouble Nv = Nc[r - 1]; for (int m = r - 2; m >= 0; m--) Nv = cadd(cmul(Nv, s), Nc[m]);
+        cdouble X = cdiv(cmul(s, Nv), Pv), E1 = det_fixE1(w->fx, s, w->Bf);
+        double lp = le - log(cabs(Pv)) / 2, a = lp + g02 * creal(E1);
+        double e = g02 * cabs(csub(X, E1)) * exp(isnan(a) ? a : a < 0 ? a : 0.0);
+        worst = upnan(worst, e);
+        lphi = upnan(lphi, lp + g02 * creal(X));      /* log |phi(s)| from the coefficients */
+        if (last) break;
+        u *= 4;
+    }
+    ck[0] = worst; ck[1] = lphi;
+}
 /* the data at t = i tau from the engine (nodedata): log D_V into *ld, the coefficients of P into C (r + 1), those of the
- * fixed start's numerator into Nc (r), cf */
+ * fixed start's numerator into Nc (r), cf; with a fixed start the node's checks raise w->ck (expchk) */
 static int nodedata(ptw *w, double tau, cdouble *ld, cdouble *C, cdouble *Nc, cdouble *cf)
 {
     const par_law *Q = w->Q; int r = Q->r, fixed = Q->hasMo && Q->Mo.start == 1;
@@ -479,8 +538,8 @@ static int nodedata(ptw *w, double tau, cdouble *ld, cdouble *C, cdouble *Nc, cd
          * them all.  Each circle is sampled at M = 2r + 2 points: the Fourier coefficients of the indices r, ..., M - 1 of a
          * polynomial of degree r - 1 vanish, so that what is found there measures e(R) (it is far above the rounding of the
          * values where E1 itself is a difference of large terms, at and near the unit root, where N vanishes with c).  Each
-         * coefficient is taken from the circle on which e(R)/R^m is smallest. */
-        if (r <= 64) {
+         * coefficient is taken from the circle on which e(R)/R^m is smallest.  (NCIRC = 0, a test switch: the one circle) */
+        if (NCIRC && r <= 64) {
             double am[64], best[64]; int M = 2 * r + 2;
             cdouble va[130], fc[130];
             for (int k = 0; k < r; k++) { am[k] = cabs(mu[k]); best[k] = INFINITY; }
@@ -511,11 +570,14 @@ static int nodedata(ptw *w, double tau, cdouble *ld, cdouble *C, cdouble *Nc, cd
                 }
             }
         }
+        expchk(w, C, Nc, mu, r, *ld, *cf, Q->g02, w->ck);
     } else if (fixed) *cf = w->fx->cf;
     return rc;
 }
-/* the data at the nodes zs[js[i]], i < m, into lD, Cz, Nz, cfz (threaded from 16 nodes a worker: direct!) */
-typedef struct { par_law *Q; int m; const int *js; const double *zs; cdouble *lD, *Cz, *Nz, *cfz; int nch; volatile int fail; } dir_ctx;
+/* the data at the nodes zs[js[i]], i < m, into lD, Cz, Nz, cfz (threaded from 16 nodes a worker: direct!); with a fixed start
+ * the nodes' checks (expchk) raise Q->chk and Q->lphi (a NaN stays), each chunk's into ck[2 ch], ck[2 ch + 1] and those
+ * after the loop */
+typedef struct { par_law *Q; int m; const int *js; const double *zs; cdouble *lD, *Cz, *Nz, *cfz; int nch; volatile int fail; double *ck; } dir_ctx;
 static void dir_body(int ch, void *v)
 {
     dir_ctx *d = v; par_law *Q = d->Q; ptw *w = malloc(sizeof *w);
@@ -524,15 +586,23 @@ static void dir_body(int ch, void *v)
         int j = d->js ? d->js[i] : i;
         if (nodedata(w, d->zs[j] * d->zs[j], &d->lD[j], d->Cz + (size_t) (Q->r + 1) * j, d->Nz + (size_t) Q->rr * j, &d->cfz[j])) d->fail = 1;
     }
+    d->ck[2 * ch] = w->ck[0]; d->ck[2 * ch + 1] = w->ck[1];
     ptw_free(w); free(w);
 }
 static int direct(par_law *Q, int m, const int *js, const double *zs, cdouble *lD, cdouble *Cz, cdouble *Nz, cdouble *cfz)
 {
-    int nt = dfl_nworkers();
-    dir_ctx d = {Q, m, js, zs, lD, Cz, Nz, cfz, 1, 0};
-    if (nt == 1 || m < 16 * nt) { dir_body(0, &d); return d.fail; }
-    d.nch = 2 * nt;
-    dfl_parfor(d.nch, dir_body, &d);
+    int nt = dfl_nworkers(), fixed = Q->hasMo && Q->Mo.start == 1;
+    double ck1[2] = {0.0, 0.0};
+    dir_ctx d = {Q, m, js, zs, lD, Cz, Nz, cfz, 1, 0, ck1};
+    if (nt == 1 || m < 16 * nt) dir_body(0, &d);
+    else {
+        d.nch = 2 * nt;
+        d.ck = calloc(2 * (size_t) d.nch, sizeof(double));
+        if (!d.ck) return 1;
+        dfl_parfor(d.nch, dir_body, &d);
+    }
+    if (fixed) for (int ch = 0; ch < d.nch; ch++) { Q->chk = upnan(Q->chk, d.ck[2 * ch]); Q->lphi = upnan(Q->lphi, d.ck[2 * ch + 1]); }
+    if (d.ck != ck1) free(d.ck);
     return d.fail;
 }
 /* unwrap the imaginary part of x[k] continuing from prev; returns the last */
@@ -610,7 +680,7 @@ static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phma
     NN.v = calloc((size_t) rr * nG, sizeof(cdouble)); NN.n = NN.cap = rr * nG;
     int *ji = malloc(nG * sizeof(int)), *jd = malloc(nG * sizeof(int)), nji = 0, njd = 0;
     for (int j = 0; j < nG; j++) { if (zs[j] * zs[j] <= taum) ji[nji++] = j; else jd[njd++] = j; }
-    Q->nint = 0;
+    Q->nint = 0; Q->chk = Q->lphi = 0.0;              /* (the nodes' checks, raised by direct: the exponent, log of the modulus) */
     ibuf fp = {0};
     Q->nf = 0; Q->fz = NULL; Q->fE = NULL; Q->fC = NULL; Q->fN = NULL;
     if (taum > 0) {
@@ -2252,11 +2322,30 @@ static void gapfit(par_law *Q)
     }
 }
 static int ingap(double q) { return fabs(q) < QG / 2; }
-static int unresolved(const par_law *Q, double q) { const par_tab *T = Q->tabs[side(q) > 0 ? 0 : 1]; return T && !(T->unres <= UNRESMAX); }   /* (NaN trips it) */
+/* the guard: has the table of q's side left Psi unresolved beyond UNRESMAX (a fixed start with |c gamma0| above about 30), or,
+ * with a fixed start, has a node's exponent from the stored coefficients differed from the linear system's by more than
+ * CHKMAX, or the transform's modulus from them exceeded one by more than PHIMAX (expchk)?  The first measures the smoothness
+ * of the table and does not see an error of the transform that varies smoothly (a fixed start with two breaks or more until
+ * 19 December 2026: errors of order one in F at an indicator of zero); the other two look at the transform itself, at the
+ * set-up of the law.  (A NaN trips each) */
+static int nodesok(const par_law *Q) { return Q->chk <= CHKMAX && Q->lphi <= PHIMAX; }
+static int unresolved(const par_law *Q, double q) { const par_tab *T = Q->tabs[side(q) > 0 ? 0 : 1]; return !nodesok(Q) || (T && !(T->unres <= UNRESMAX)); }
 double par_unres(const par_law *Q, int sg) { const par_tab *T = Q->tabs[sg > 0 ? 0 : 1]; return T ? T->unres : 0.0; }
+double par_chk(const par_law *Q) { return Q->chk; }
+double par_lphi(const par_law *Q) { return Q->lphi; }
+/* which of the guard's checks failed, for the warning (guardwhy) */
+void par_guardwhy(const par_law *Q, char *buf, size_t len)
+{
+    const char *w[3]; int n = 0;
+    for (int k = 0; k < 2; k++) if (Q->tabs[k] && !(Q->tabs[k]->unres <= UNRESMAX)) { w[n++] = "leaves its table unresolved"; break; }
+    if (!(Q->chk <= CHKMAX)) w[n++] = "does not reproduce the fixed start's exponent at its nodes";
+    if (!(Q->lphi <= PHIMAX)) w[n++] = "has a transform of modulus above one";
+    if (n == 0) { snprintf(buf, len, "does not pass its checks"); return; }
+    size_t o = 0; buf[0] = 0;
+    for (int k = 0; k < n && o < len; k++) o += (size_t) snprintf(buf + o, len - o, "%s%s", k ? " and " : "", w[k]);
+}
 
-/* the guard: a value the formula does not take (a table left unresolved beyond UNRESMAX), by a fixed rule from the old
- * engines (handval; dfl_par_api.c) */
+/* the guard: a value the formula does not take (unresolved), by a fixed rule from the old engines (handval; dfl_par_api.c) */
 int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen);
 static int pcdf(par_law *Q, double q, double *out, char *err, size_t errlen)
 {
