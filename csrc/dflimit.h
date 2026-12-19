@@ -597,8 +597,11 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  * or a c per regime (o->vol).  Since the breaking release of December 2026:
  *   - c (every c of the regimes) must be at most DFL_PAR_CMAX = 12 (beyond, the transform is not resolved in double
  *     precision) and at least -550; otherwise an error that says so.  With a fixed start (gamma0 != 0) every c must be
- *     at most DFL_PAR_CMAX_FIXED = 4 (3 before December 2026): up to it every law tried resolves, ten designs, gamma0 from 0.5
- *     to 5 and c0 from -7 to c; at c = 4.5 and 5 some designs trip again and beyond c = 5 the tables of an intercept fail,
+ *     at most DFL_PAR_CMAX_FIXED = 4 (3 before December 2026): up to it the ten designs tried resolve, gamma0 from 0.5
+ *     to 5 and c0 from -7 to c.  Those designs have at most two breaks; with two breaks or more the values could be wrong
+ *     without a warning until 19 December 2026, when the coefficients of the start's numerator came to be taken from
+ *     several circles (nodedata in dfl_par.c; the laws of that kind are in c/test/par_ref.txt).  At c = 4.5 and 5 some
+ *     designs trip again and beyond c = 5 the tables of an intercept fail,
  *     and the old engines, to which the guard would hand such values, are documented to 3e-6 only there and refuse some
  *     cases.  A fixed start with gamma0 = 0 is the zero start.
  *   - There is no choice of method: o->method must be DFL_DET_AUTO (any other value is an error that says the option was

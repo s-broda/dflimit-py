@@ -471,6 +471,46 @@ static int nodedata(ptw *w, double tau, cdouble *ld, cdouble *C, cdouble *Nc, cd
             for (int jj = 0; jj < r; jj++) acc = cadd(acc, cmul(w->vals[jj], cis_(-2 * M_PI * (jj + 0.5) * m / r)));
             Nc[m] = cdivr(acc, r * pow(rs, m));
         }
+        /* The coefficients of N from more than one circle.  N = P E1/s is a polynomial of degree r - 1, and its values on a
+         * circle of any radius R give all its coefficients, the m-th with the absolute error e(R)/R^m, e(R) the error of the
+         * values there: on the one circle inside the poles (rs) a coefficient whose term is 1e-14 of the largest there has
+         * no digit left, and at |s| = u in the hundreds, where the stretches near u* evaluate N, those are the leading terms.
+         * So also the circles between the moduli of consecutive poles 1/|mu_k| that are a factor 2.25 apart, and one outside
+         * them all.  Each circle is sampled at M = 2r + 2 points: the Fourier coefficients of the indices r, ..., M - 1 of a
+         * polynomial of degree r - 1 vanish, so that what is found there measures e(R) (it is far above the rounding of the
+         * values where E1 itself is a difference of large terms, at and near the unit root, where N vanishes with c).  Each
+         * coefficient is taken from the circle on which e(R)/R^m is smallest. */
+        if (r <= 64) {
+            double am[64], best[64]; int M = 2 * r + 2;
+            cdouble va[130], fc[130];
+            for (int k = 0; k < r; k++) { am[k] = cabs(mu[k]); best[k] = INFINITY; }
+            for (int i = 1; i < r; i++) { double x = am[i]; int j = i - 1; while (j >= 0 && am[j] < x) { am[j + 1] = am[j]; j--; } am[j + 1] = x; }   /* descending */
+            for (int k = -1; k < r; k++) {
+                double R = rs, vm = 0;
+                if (k >= 0) {
+                    if (!(am[k] > 1e-12)) break;
+                    if (k + 1 < r) { if (!(am[k + 1] > 1e-12) || am[k] / am[k + 1] < 2.25) continue; R = 1 / sqrt(am[k] * am[k + 1]); }
+                    else R = 2 / am[k];
+                }
+                for (int jj = 0; jj < M; jj++) {
+                    cdouble s = cscale(R, cis_(2 * M_PI * (jj + 0.5) / M));
+                    cdouble Ps = DONE; for (int q = 0; q < r; q++) Ps = cmul(Ps, csub(DONE, cmul(mu[q], s)));
+                    va[jj] = cdiv(cmul(Ps, det_fixE1(w->fx, s, w->Bf)), s); vm = dmax(vm, cabs(va[jj]));
+                }
+                if (!(vm > 0) || !isfinite(vm)) continue;
+                double eta = 8.9e-16 * vm;                   /* (at least the rounding of the values) */
+                for (int m = 0; m < M; m++) {
+                    cdouble acc = DZERO;
+                    for (int jj = 0; jj < M; jj++) acc = cadd(acc, cmul(va[jj], cis_(-2 * M_PI * (jj + 0.5) * m / M)));
+                    fc[m] = cdivr(acc, M);
+                    if (m >= r) eta = dmax(eta, cabs(fc[m]));
+                }
+                for (int m = 0; m < r; m++) {
+                    double pw = pow(R, m), e = eta / pw;
+                    if (e < best[m]) { best[m] = e; Nc[m] = cdivr(fc[m], pw); }
+                }
+            }
+        }
     } else if (fixed) *cf = w->fx->cf;
     return rc;
 }
