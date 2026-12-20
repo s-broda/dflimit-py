@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-20)
 
 ### A fixed start with two breaks or more: wrong values without a warning (19 December 2026)
 
