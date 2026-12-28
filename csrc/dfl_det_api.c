@@ -290,7 +290,7 @@ static int line_values(int kind, const dfl_design *D, dfl_prov *pv, double c, in
 static int range_check(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, const char *xname, int m, const double *xs, const double *v, char *err, size_t errlen)
 {
     char args[200];
-    snprintf(args, sizeof args, "the general engine, a design of %d regressors on %d pieces%s, c = %g, c0 = %g, %s start%s", D->K, D->np, D->first ? " (detrended first)" : "",
+    snprintf(args, sizeof args, "the general engine, a design of %d regressors on %d pieces%s, c = %g, c0 = %g, %s start%s", D->K, D->np, D->first == 1 ? " (detrended first)" : D->first == 2 ? " (first observation weighted)" : "",
              c, o->c0, o->start == 2 ? "stationary" : o->start == 1 ? "fixed" : "zero", isnan(o->gls) ? "" : ", GLS-detrended");
     return dfl_cdf_range_check(fn, args, xname, m, xs, v, err, errlen);
 }
@@ -507,11 +507,11 @@ int dfl_det_quantile_old(const dfl_design *D, int n, const double *p, double c, 
 /* ---------- the extensions of the limit: volatility and persistence regimes (vol_args, vol_eval, vol_quantile of
  * DFDet_vol.jl), the dispatch to the normal component (ext_eval, ext_quantile of DFDet_cov.jl) ---------- */
 #define VOL_STAT_MSG "with a volatility path (vol) the stationary start is that of the first regime, J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on the first regime"
-#define VOL_FIXED_MSG "with a volatility path (vol) the distribution with a fixed start (gamma0 != 0) is not computed: the paths of the engine's fixed start are laid for a constant variance and persistence, and under regimes they fail or lose accuracy for starts of moderate size; the transform of the fixed start under regimes is DFDet.vol_qf of DFLimit.jl, and a zero or a stationary start is computed"
-/* (the messages of model and prep_gls of DFDet.jl, also those of det_model_make and prep_gls of dfl_det_design.c) */
-#define FIRST_GLS_MSG "GLS detrending (gls = cbar) detrends first already: use the design itself, not detrend_first(D), with gls"
-#define GLS_START_MSG "GLS detrending (gls = cbar) is implemented for the zero start only: the derivation of the GLS limit assumes u_0 = 0, and start = fixed (gamma0 != 0) and start = stationary are not supported with it"
-#define FIRST_START_MSG "the statistic that detrends first (detrend_first) is implemented for the zero start only; start = fixed (gamma0 != 0) and start = stationary are not supported with it"
+#define VOL_FIXED_MSG "with a volatility path (vol) the inversion on paths does not compute the distribution with a fixed start (gamma0 != 0): its paths are laid for a constant variance and persistence, and under regimes they fail or lose accuracy for starts of moderate size; dist_cdf, dist_pdf, dist_quantile and the t-ratio functions compute it by the formula along parabolas, without verified = 1"
+/* the largest max |c_j| |gamma0| / omega_1 of a fixed start under regimes: up to it the formula along parabolas is within 1e-5
+ * where its guards let it through; beyond, F was off by up to 3e-4 without a sign (VOL_FIXED_CG of DFDet_vol.jl) */
+#define VOL_FIXED_CG 500.0
+#define VOL_FIXED_CG_MSG "with a volatility path (vol) and a fixed start the largest |c| times |gamma0| / omega_1 (omega scaled so that the mean of its square is one) must be at most 500"
 #define EXT_BOTH_MSG "rho and vol together are not implemented (the limit with a normal component under a volatility path is not derived)"
 /* the c below which the volatility extension refuses (the general engine's range below the unit root) */
 #define VOL_CMIN (-480.0)
@@ -526,12 +526,11 @@ static void cr_str(char *buf, size_t len, int k, const double *cr, int vec)
  * regime, which the engine itself computes at *c1 with its start and gls.  The model: the one with a functional per regime
  * (det_vol_model) below DFL_STEP_MIN regimes and always with dense = 1 (the seasonal statistic keeps it), from there on the
  * model by two sweeps (det_step_model, dfl_det_step.c), whose cost is linear in the number of regimes; the same statistic and
- * the same values to rounding.  The variants: least squares detrending with a zero or a stationary start (that of the first
- * regime), and with a zero start GLS detrending (o->gls = cbar) and the statistic that detrends first (D->first).  A fixed
- * start (gamma0 != 0) is refused with more than one regime (VOL_FIXED_MSG): the engine's paths of a fixed start, laid for a
- * constant variance and persistence, are not dependable under regimes; DFLimit.jl computes its transform (vol_qf), which is
- * not ported here */
-int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, det_vmodel **VM, double *c1, char *err, size_t errlen)
+ * the same values to rounding.  The variants: the one-step regression, GLS detrending (o->gls = cbar) and the statistic that
+ * detrends first (D->first = 1), each with a zero or a stationary start (that of the first regime).  A fixed start with more
+ * than one regime is taken with fixed = 1, as the formula along parabolas calls it (par_law_build), always as the first model;
+ * its inversion on the engine's paths is not dependable under regimes, and the other callers are refused (VOL_FIXED_MSG) */
+int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, int fixed, det_vmodel **VM, double *c1, char *err, size_t errlen)
 {
     const dfl_vol *v = o->vol;
     *VM = NULL;
@@ -547,21 +546,27 @@ int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_op
     if (!fin) snprintf(err, errlen, "%s: c must be finite", fn);
     else if (st < 0 || st > 2) snprintf(err, errlen, "%s: start must be zero (0), fixed (1) or stationary (2)", fn);
     else if (!isfinite(o->gamma0)) snprintf(err, errlen, "%s: gamma0 must be a finite real scalar", fn);
+    else if (!gl && D->first == 2) snprintf(err, errlen, "%s: %s", fn, DET_WEIGHT_GLS_MSG);
     else if (gl && !(isfinite(o->gls) && o->gls < 0)) snprintf(err, errlen, "%s: GLS detrending needs cbar < 0 (a finite number)", fn);
-    else if (gl && D->first) snprintf(err, errlen, "%s: " FIRST_GLS_MSG, fn);
-    else if (gl && !zero0) snprintf(err, errlen, "%s: " GLS_START_MSG, fn);
-    else if (D->first && !zero0) snprintf(err, errlen, "%s: " FIRST_START_MSG, fn);
+    else if (gl && D->first == 1) snprintf(err, errlen, "%s: %s", fn, DET_FIRST_GLS_MSG);
     else if (!(o->method == DFL_DET_AUTO || o->method == DFL_DET_PATHS))
         snprintf(err, errlen, "%s: with a volatility path (vol) the method is the inversion on paths: method must be 'auto' or 'paths' (the line integral is not implemented for the volatility transform)", fn);
     else if (!le) snprintf(err, errlen, "%s: with a volatility path (vol) every c must be at most 0 (above the unit root the extension is not implemented); c = %s", fn, cs);
     else if (!ge) snprintf(err, errlen, "%s: with a volatility path (vol) every c must be at least %g (the range of the general engine); c = %s", fn, VOL_CMIN, cs);
     else if (st == DFL_START_STAT && !(cr[0] < 0)) snprintf(err, errlen, "%s: " VOL_STAT_MSG "; c = %s", fn, cs);
-    else if (k > 1 && !(zero0 || st == DFL_START_STAT)) snprintf(err, errlen, "%s: " VOL_FIXED_MSG, fn);
+    else if (k > 1 && !(zero0 || st == DFL_START_STAT || fixed)) snprintf(err, errlen, "%s: " VOL_FIXED_MSG, fn);
     else rc = 0;
+    int fx = !(zero0 || st == DFL_START_STAT);
+    if (!rc && k > 1 && fx) {
+        double s2 = 0, cx = 0;
+        for (int i = 0; i < k; i++) { double om = v->omega ? v->omega[i] : 1.0; s2 += om * om * ((i < k - 1 ? v->breaks[i] : 1.0) - (i ? v->breaks[i - 1] : 0.0)); cx = dmax(cx, fabs(cr[i])); }
+        double cg = cx * fabs(o->gamma0) / ((v->omega ? v->omega[0] : 1.0) / sqrt(s2));
+        if (!(cg <= VOL_FIXED_CG)) { snprintf(err, errlen, "%s: " VOL_FIXED_CG_MSG "; it is %.4g here", fn, cg); rc = 1; }
+    }
     if (!rc) {
         if (k == 1) *c1 = cr[0];
-        else if (!dense && k >= DFL_STEP_MIN) { if (!(*VM = det_step_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, err, errlen))) rc = 1; }
-        else if (!(*VM = det_vol_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, NAN, err, errlen))) rc = 1;
+        else if (!dense && !fx && k >= DFL_STEP_MIN) { if (!(*VM = det_step_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, err, errlen))) rc = 1; }
+        else if (!(*VM = det_vol_model(D, v, cr, zero0 ? DFL_START_ZERO : fx ? DFL_START_FIXED : DFL_START_STAT, o->gamma0, o->gls, NAN, err, errlen))) rc = 1;
     }
     free(cr);
     return rc;
@@ -616,7 +621,7 @@ static int ext_dist(int kind, const dfl_design *D, int n, const double *x, doubl
     }
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
-    if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
+    if (det_vol_args(fn, D, c, o, 0, 0, &VM, &c1, err, errlen)) return 1;
     if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_dist_old(kind, D, n, x, c1, &o1, out, err, errlen); }
     int rc = vol_dist(kind, D, VM, n, x, o, out, err, errlen);
     det_vol_release(VM);
@@ -632,7 +637,7 @@ static int ext_quantile(const dfl_design *D, int n, const double *p, double c, d
     }
     if (o->rho != 1) { snprintf(err, errlen, "%s: " EXT_BOTH_MSG, fn); return 1; }
     det_vmodel *VM; double c1 = c;
-    if (det_vol_args(fn, D, c, o, 0, &VM, &c1, err, errlen)) return 1;
+    if (det_vol_args(fn, D, c, o, 0, 0, &VM, &c1, err, errlen)) return 1;
     if (!VM) { dfl_det_opts o1 = *o; o1.vol = NULL; return dfl_det_quantile_old(D, n, p, c1, x0, tol, &o1, q, err, errlen); }
     int rc = vol_quantile(D, VM, n, p, x0, tol, o, q, err, errlen);
     det_vol_release(VM);
@@ -920,7 +925,7 @@ int dfl_det_moments(const dfl_design *D, double c, int pmax, const dfl_det_opts 
     dfl_det_opts od; const dfl_det_opts *o = opts_or_default(o0, &od);
     det_warn_clear();
     if (check_common(D, c, o, "the moments of the t-ratio (dist_moments)", err, errlen)) return 1;
-    if (D->first) { snprintf(err, errlen, "the moments of the statistic that detrends first (detrend_first) are not implemented (not validated)"); return 1; }
+    if (D->first == 1) { snprintf(err, errlen, "the moments of the statistic that detrends first (detrend_first) are not implemented (not validated)"); return 1; }
     if (pmax < 1) { snprintf(err, errlen, "pmax >= 1"); return 1; }
     det_prep *P = det_prep_cached(D, o->gls, err, errlen);
     if (!P) return 1;

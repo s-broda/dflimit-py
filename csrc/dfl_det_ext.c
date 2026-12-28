@@ -361,7 +361,7 @@ static t3dbl_t *t3_doubled(const det_path *CP)
 {
     int r = CP->r, rp = CP->Mo->rp, K = CP->K;
     t3dbl_t *T = calloc(1, sizeof *T);
-    T->Mo = *CP->Mo; T->Mo.r = 2 * r; T->Mo.rp = 2 * rp; T->Mo.rm = 2 * CP->Mo->rm; T->Mo.a = 1.0; T->Mo.kappa = 0.5; T->Mo.own = 0;
+    T->Mo = *CP->Mo; T->Mo.r = 2 * r; T->Mo.rp = 2 * rp; T->Mo.rm = 2 * CP->Mo->rm; T->Mo.a = 1.0; T->Mo.kappa = 0.5; T->Mo.own = 0; T->Mo.Pown = NULL;
     T->CP = *CP; T->CP.r = 2 * r; T->CP.Mo = &T->Mo; T->CP.fx = NULL; T->CP.mref = NULL; T->CP.vm = NULL; T->CP.refs = 1;
     T->CP.R = malloc((size_t) 2 * r * imax(K, 1) * sizeof(cdouble)); T->CP.lP = malloc(imax(K, 1) * sizeof(cdouble));
     for (int k = 0; k < K; k++) {
@@ -393,7 +393,7 @@ static det_path *t3_path(const char *fn, const dfl_design *D, double c, const df
     if (o->vol) {
         dfl_det_opts ov; dfl_det_defaults(&ov); ov.vol = o->vol;
         det_vmodel *VM; double c1 = c;
-        if (det_vol_args(fn, D, c, &ov, 1, &VM, &c1, err, errlen)) return NULL;      /* (the seasonal statistics keep the model of DFDet_vol.jl) */
+        if (det_vol_args(fn, D, c, &ov, 1, 0, &VM, &c1, err, errlen)) return NULL;      /* (the seasonal statistics keep the model of DFDet_vol.jl) */
         if (VM) { det_path *CP = det_vol_path(VM, NAN, 1.0, err, errlen); det_vol_release(VM); return CP; }
         c = c1;
     }

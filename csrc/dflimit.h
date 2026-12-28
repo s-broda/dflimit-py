@@ -446,21 +446,22 @@ int dfl_icdf(int n, const double *p, int model, double c, double c0, double g0, 
  * breaks in level and slope at several dates, designs given by a function or by the regressor matrix of a sample),
  * through the joint moment generating function of numerator and denominator as a small determinant and the inversion
  * formula on paths around its singularities in the first argument.  Zero, fixed or stationary start, a local null value,
- * GLS detrending, the statistic that detrends first.  Functions return 0, or an error code (1) with a message in err;
+ * GLS detrending (also with the first observation weighted), the statistic that detrends first.  Functions return 0, or an error code (1) with a message in err;
  * the warnings of a call (the regimes where one evaluation is brittle, a large estimate of the rounding error) are in
  * dfl_det_warning() on the calling thread.
  * ===================================================================================================================== */
 /* A design: K regressors, piecewise polynomial on np pieces br[j] < r <= br[j+1] (0 = br[0] < ... < br[np] = 1; r = 0
  * belongs to piece 0, a regressor is left-continuous at a break), the coefficient matrix of piece j at C + j (deg + 1) K,
  * (deg + 1) x K column-major: column i holds the coefficients of r^k, k = 0..deg, of regressor i (of (r - br[j])^k with
- * loc = 1).  first = 1: the statistic that detrends first (dfl_design_detrend_first).  The constructors allocate br and
- * C (dfl_design_free releases them); a design filled by the caller is only read. */
+ * loc = 1).  first = 1: the statistic that detrends first (dfl_design_detrend_first); first = 2: GLS detrending with the
+ * first observation weighted (dfl_design_weight_first).  The constructors allocate br and C (dfl_design_free releases them); a
+ * design filled by the caller is only read. */
 typedef struct {
     int K, np, deg;
     double *br;          /* np + 1 */
     double *C;           /* np (deg + 1) K */
     int loc;             /* 0: coefficients of r^k; 1: of (r - br[j])^k on piece j */
-    int first;           /* 0: the one-step regression of y_t on d(t/n) and y_{t-1}; 1: detrending first */
+    int first;           /* 0: the one-step regression of y_t on d(t/n) and y_{t-1}; 1: detrending first; 2: the first observation weighted */
 } dfl_design;
 void dfl_design_free(dfl_design *D);
 int dfl_design_copy(const dfl_design *D, dfl_design *out);
@@ -482,8 +483,15 @@ int dfl_design_ltrend(int p, dfl_design *D, char *err, size_t errlen);
  * dependent columns are dropped (with a warning) */
 int dfl_design_from_matrix(int n, int K, const double *X, int nb, const int *TB, double tol, int maxdeg, int minlen, dfl_design *D,
                            char *err, size_t errlen);
-/* the same design for the statistic that detrends first (detrend_first) */
+/* the same design for the statistic that detrends first (detrend_first); every start */
 int dfl_design_detrend_first(const dfl_design *D, dfl_design *out, char *err, size_t errlen);
+/* the same design for GLS detrending with the first observation weighted as under a stationary start (weight_first; Elliott
+ * 1999): with abar = 1 + cbar/n the regression quasi-differences the data at abar and gives the first observation the weight
+ * (1 - abar^2)^{1/2} (weight one is the regression of Elliott, Rothenberg and Stock).  Used together with gls = cbar, with a
+ * zero or a stationary start, and with the point-optimal statistic (dfl_det_pt_*_start); an error without gls, with a fixed
+ * start that is not zero, and for a design that detrends first.  For trend functions that vanish at the origin the
+ * weight does not matter */
+int dfl_design_weight_first(const dfl_design *D, dfl_design *out, char *err, size_t errlen);
 /* the regressors at r (K values) and the n x K matrix d(t/n), t = 1..n (regmat) */
 void dfl_design_value(const dfl_design *D, double r, double *out);
 void dfl_design_regmat(const dfl_design *D, int n, double *X);
@@ -516,7 +524,10 @@ typedef struct {
     double c0;           /* the local null value: the t-ratio of phi = 1 + c0/n (0) */
     int start;           /* DFL_START_ZERO (J(0) = 0), DFL_START_FIXED (J(0) = gamma0), DFL_START_STAT (J(0) ~ N(0, -1/(2c)), c < 0) */
     double gamma0;       /* the fixed start (0) */
-    double gls;          /* GLS detrending at abar = 1 + gls/n (gls < 0), NaN: least squares (the default) */
+    double gls;          /* GLS detrending at abar = 1 + gls/n (gls < 0), NaN: least squares (the default).  With a start that is
+                          * not zero the limit is computed where the span of the trend functions contains a continuous function
+                          * that is one at the origin (an intercept is the main instance) and for trend functions that vanish at
+                          * the origin; an error otherwise (a level that is present only before a break) */
     int verified;        /* 0 (default): one evaluation; 1: the checked computation (two rules, a third where they differ by vtol) */
     double vtol;         /* 1e-9 */
     double phi, hfac;    /* the outer contour: its asymptotic angle (NaN: the default rule) and the factor of its step (NaN: by the
@@ -621,7 +632,11 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     per cent of the set-up of a law with a fixed start and nothing otherwise), the value is taken from the old engines
  *     by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
  *     where the classical one refuses), with a warning that names the case and the check that failed; where the inversion
- *     on paths has no value either, NaN with a second warning.
+ *     on paths has no value either, NaN with a second warning.  A fixed start under regimes, and one under GLS detrending
+ *     with a trend function that does not vanish at the origin, are not handed on: NaN with a warning.
+ *   - GLS detrending with a fixed start and a trend function that does not vanish at the origin (the start is then in the
+ *     denominator) takes |c gamma0| (int delta_0^2)^{1/2} up to 200, and up to 50 with c0 != 0, delta_0 the function of the
+ *     span that is one at the origin (1 with an intercept; with regimes the largest |c| and gamma0/omega_1); an error beyond.
  *   - The laws built are kept in a cache of eight (dfl_det_empty_caches empties it), behind a lock that an evaluation
  *     holds; a vector of PAR_NTHR = 16 points or more is spread over the threads (dfl_nworkers).
  *   - o->rho != 1 (a normal component) goes through dfl_det_dist_old and dfl_det_quantile_old with every option, whose
@@ -688,7 +703,7 @@ int dfl_det_adfmax_quantile(const dfl_design *D, double p, double c, double x0, 
  * options and range of c) at x = par[0], c0 = par[1], the line by the old engines (dfl_det_lin) */
 int dfl_det_region(const dfl_design *D, int type, const double *par, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 /* the companions: the point-optimal statistic against cbar and its envelope (pt_cdf, pt_pdf, pt_quantile, pt_power,
- * pt_envelope; zero start; by default the single inversion of Bao and Kan up to c = DFL_PT_INV_CMAX, the inversion of
+ * pt_envelope; zero start, and with the first observation weighted a stationary one, below; by default the single inversion of Bao and Kan up to c = DFL_PT_INV_CMAX, the inversion of
  * Gil-Pelaez on a grid of N steps to umax beyond or where N or umax is given (0 for 60000, 4000)), the LM statistic (lm_cdf,
  * lm_quantile, lm_power: for trend functions whose span contains the constant and a linear trend, an error otherwise; the
  * span is decided on the values of the piecewise polynomial design, exactly for polynomial trends, breaks and dummies, to
@@ -707,6 +722,15 @@ int dfl_det_pt_x(int kind, const dfl_design *D, int n, const double *q, double c
 int dfl_det_pt_quantile_x(const dfl_design *D, double p, double cbar, int method, int N, double umax, double tol, double *q, double *errest, char *err, size_t errlen);
 int dfl_det_pt_power_x(const dfl_design *D, double cbar, double c, double level, int method, int N, double umax, double tol, double *b, double *power, char *err, size_t errlen);
 int dfl_det_pt_envelope_x(const dfl_design *D, int n, const double *cs, double level, int method, int N, double umax, double tol, double *out, char *err, size_t errlen);
+/* the same with the start (DFL_START_*; gamma0 of a fixed one).  With dfl_design_weight_first the statistic is that of Elliott
+ * (1999), the test that is most powerful against a stationary start, for every design whose span contains the constant (an
+ * error otherwise): DFL_START_STAT (c < 0) is then J(0) ~ N(0, -1/(2c)), and at the unit root the law does not depend on the
+ * start; its envelope is that under the stationary start, which has to be named.  For another design a start that is not zero
+ * is an error, as a fixed one always is */
+int dfl_det_pt_start(int kind, const dfl_design *D, int n, const double *q, double cbar, double c, int start, double gamma0, int method, int N, double umax, double tol, double *out, double *errest, char *err, size_t errlen);
+int dfl_det_pt_quantile_start(const dfl_design *D, double p, double cbar, int start, double gamma0, int method, int N, double umax, double tol, double *q, double *errest, char *err, size_t errlen);
+int dfl_det_pt_power_start(const dfl_design *D, double cbar, double c, double level, int start, double gamma0, int method, int N, double umax, double tol, double *b, double *power, char *err, size_t errlen);
+int dfl_det_pt_envelope_start(const dfl_design *D, int n, const double *cs, double level, int start, double gamma0, int method, int N, double umax, double tol, double *out, char *err, size_t errlen);
 int dfl_det_lm_cdf(const dfl_design *D, int n, const double *x, double c, double *out, char *err, size_t errlen);
 int dfl_det_lm_quantile(const dfl_design *D, double p, double c, double *q, char *err, size_t errlen);
 int dfl_det_lm_power(const dfl_design *D, int n, const double *cs, double level, double *q, double *out, char *err, size_t errlen);
@@ -714,13 +738,17 @@ int dfl_det_mza_cdf(const dfl_design *D, int n, const double *y, double c, doubl
 int dfl_det_mza_quantile(const dfl_design *D, double p, double c, double gls, double y0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
 int dfl_det_msb_cdf(const dfl_design *D, int n, const double *x, double c, double gls, double *out, char *err, size_t errlen);
 int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, double *q, char *err, size_t errlen);
+/* the same with the start (a stationary one needs c < 0) */
+int dfl_det_msb_cdf_start(const dfl_design *D, int n, const double *x, double c, double gls, int start, double gamma0, double *out, char *err, size_t errlen);
+int dfl_det_msb_quantile_start(const dfl_design *D, double p, double c, double gls, int start, double gamma0, double *q, char *err, size_t errlen);
 
 /* ---- the extensions of the limit (dfl_det_ext.c; src/DFDet_vol.jl, src/DFDet_cov.jl, src/DFDet_seas.jl of DFLimit.jl) ----
  * Volatility and persistence regimes (o->vol of dfl_det_dist, dfl_det_quantile): the limit (U - c0 V)/sqrt(V) of the
  * process dJ = c(r) J dr + omega(r) dW with c and omega piecewise constant between known dates, by the inversion on paths
  * of its transform (every c in [-480, 0]; o->gls, a design that detrends first and the stationary start as without it, the
  * stationary start being that of the first regime, J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on the first regime;
- * a fixed start with gamma0 != 0 is refused with more than one regime; method DFL_DET_AUTO or DFL_DET_PATHS; the rules of
+ * a fixed start with gamma0 != 0 by the formula along parabolas alone, for max |c| |gamma0|/omega_1 <= 500 (omega scaled), NaN
+ * with a warning where its guard finds the value unresolved and an error with verified = 1; method DFL_DET_AUTO or DFL_DET_PATHS; the rules of
  * one evaluation and verified as without it).  A normal component (o->rho): the limit
  * rho tau_c0 + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio of Hansen (1995) at c0 = dfl_cadf_c0(c, rho, R) and
  * of the t-ratio of the slope in a predictive regression with a regressor local to unity at c0 = dfl_predictive_c0(c,

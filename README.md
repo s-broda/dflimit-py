@@ -55,7 +55,7 @@ The numbers come from a multithreaded C engine (a port of the Julia reference im
 | `ltratio_lincdf(b, a, cas, c=0, cbar=-13.5)` | P(U - aV <= b), cases DK and DG (a = nan: P(V <= b)) |
 | `power_envelope(c, cas="DK", alpha=0.05)` | the asymptotic power envelope of Elliott, Rothenberg and Stock (cases DK, DU, DG) |
 | `ltratio_threads(n)` | the number of worker threads of the engine |
-| `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`; `dist_cdf`, ..., `pt_*`, `lm_*`, `mza_*`, `msb_*` | the general engine: any deterministic terms, a design in place of `cas`, the keyword `engine` (see "The general engine") |
+| `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, `weight_first`; `dist_cdf`, ..., `pt_*`, `lm_*`, `mza_*`, `msb_*` | the general engine: any deterministic terms, a design in place of `cas`, the keyword `engine` (see "The general engine") |
 | `volpath`, `cadf_c0`, `predictive_c0`, `hegy_t3_*`; `variance_profile(y, D, lags=0, residuals="null")` | the extensions of the limit (the keywords `vol` and `rho`; see "The extensions of the limit"); the variance profile of a series, a volatility path with one regime per observation |
 
 The case `cas` is a two-letter code: `D` (fixed start, `g0`, default 0) or `S` (stationary start, c <= -1e-4),
@@ -90,8 +90,8 @@ function g) of `ltratio_region`.
 `ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf` (case strings and designs), `dist_cdf`, `dist_pdf`, `dist_quantile` and,
 through them, `local_power` compute by one method, the form along parabolas of the inversion formula of the lead paper (the C engine's
 `dfl_par.c`, a port of `src/DFPar.jl` of DFLimit.jl): for every case string and every design, a local null value c0 on
-both sides, a zero, a fixed and a stationary start, GLS detrending, the statistic that detrends first, and variance
-paths with one c or one c for each regime. For a law (a design with its c, c0, start and so on) the characteristic
+both sides, a zero, a fixed and a stationary start, each with the one-step regression, with GLS detrending and with the
+statistic that detrends first, and variance paths with one c or one c for each regime. For a law (a design with its c, c0, start and so on) the characteristic
 function integrated along parabolas is tabulated once, and a value of the distribution function or of the density is
 then one integral of a fixed kernel. These functions take no `method` or `engine`: passing one is an error that names it.
 
@@ -112,7 +112,9 @@ below still apply; a normal component (`rho != 1`) is computed by the same formu
 `verified=True`, `rho = -1`, or c outside the formula's range. `verified=True` adds a second evaluation by the previous checked engines; where the two differ by more
 than 1e-9 it warns and returns NaN; it is an error where those engines refuse the case. And where the guard of a law trips (with a fixed start, the exponent of the transform not reproduced at a node of its grid; or its table not resolved, in a sweep of the package's range only at
 arguments within 1e-7 of zero for a fixed start with c0 = 0 and |c g0| of 750 and more), the
-value is taken from those engines with a warning that names the case. Above c = 12 the six functions stop with an
+value is taken from those engines with a warning that names the case. Those engines do not compute a fixed start under
+regimes or, with GLS detrending, for trend functions that do not vanish at the origin: there the value is NaN, with a
+warning, and under regimes `verified=True` is an error. Above c = 12 the six functions stop with an
 error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 4: beyond, the tables of some designs fail,
 and the previous engines are documented to 3e-6 only and refuse some of the cases. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
 `_ltratio_pdf_old`, `_ltratio_icdf_old` and `dflimit._general._dist_cdf_old`, `_dist_pdf_old`, `_dist_quantile_old`.
@@ -139,11 +141,40 @@ denominator. A design is an immutable `Design`, made by
 | `ltrend(p)` | the polynomial trend in the orthonormal Legendre basis (high orders) |
 | `design_from_matrix(X, breaks=None)` | the limit of the n x K regressor matrix of a sample (the breaks detected if not given) |
 | `detrend_first(D)` | the statistic that detrends first (Perron and Vogelsang), for D |
+| `weight_first(D)` | GLS detrending (with `gls=cbar`) with the first observation weighted as under a stationary start (Elliott 1999), for D; also the point-optimal test of that paper |
 | `Design(br, coef)` | the break points and the coefficients of the polynomials on the pieces |
 
 The user-level functions above take a design in place of the case string (`ltratio_cdf(x, perron("C", 0.3), c)`),
 with the keywords `start` (`"zero"`, `"fixed"` with `g0`, `"stationary"`) and `gls` (GLS detrending at cbar), and all
 of them take the keyword `engine`:
+
+The three statistics, the t-ratio of the one-step regression, the one of `detrend_first(D)` and the one with `gls=cbar`,
+have the zero, the fixed and the stationary start, with and without regimes (`vol`, see "The extensions of the limit").
+Under GLS detrending there are two cases (the proposition on GLS detrending of the lead paper). If the span of the trend
+functions contains a continuous function delta_0 that is one at the origin (an intercept is the main instance), the limit
+is that of the zero start at the path J - J(0) delta_0, and with an intercept critical values at the unit root do not
+change; the local power does (`dist_cdf(trend(0), q, -10, gls=-7, start="stationary")` is the power of the DF-GLS test
+when the initial observation is drawn from the stationary law). For trend functions that vanish at the origin the start
+remains in the limit. A level that is present only before a break is refused with `gls` and a start that is not zero
+(that limit is not derived). With `gls` and trend functions that do not vanish at the origin a fixed start is computed
+for |c gamma0| (int delta_0^2)^{1/2} up to 200, |c gamma0| for an intercept, and up to 50 with a local null value c0 that
+is not zero.
+
+`weight_first(D)` in place of D, with `gls=cbar`, weights the first observation of the GLS regression by
+(1 - abar^2)^{1/2}, abar = 1 + cbar/n, as under a stationary start (Elliott 1999), instead of one: for any design, with a
+zero and the stationary start, and with regimes; a fixed start is refused. The point-optimal functions take it as well:
+`pt_envelope(weight_first(D), cs, start="stationary")` is the Gaussian power envelope under a stationary start, and
+`pt_quantile` and `pt_power` the critical value and the power of the test of Elliott (1999), for every design with an
+intercept.
+
+```python
+>>> E = weight_first(trend(0))                  # an intercept, the first observation weighted
+>>> dist_quantile(E, 0.05, gls=-10)             # the 5% point of the GLS t-ratio
+-2.736717001918518
+>>> dist_cdf(E, -2.7367, -10, gls=-10, start="stationary")   # its power at c = -10 under a stationary start
+0.3841932240577477
+
+```
 
 - `engine="auto"` (the default, for a case string as for a design) is the router's rule: where the classical engine accepts the arguments
   it takes, at each point, the faster engine where the two agree to 1e-10 and the more accurate one where they do not
@@ -239,13 +270,14 @@ names and arguments as in Julia, R and MATLAB:
   dJ = c(r) J dr + omega(r) dW with the standard deviation omega and, with `c` a sequence of one value per regime, the
   local-to-unity parameter piecewise constant between known dates (every `c` in [-480, 0]; the inversion on paths of
   the volatility transform). The detrending and the start are the engine's: least squares or GLS detrending
-  (`gls=cbar`), the one-step regression or the statistic that detrends first (`detrend_first(D)`), and a zero start
-  or, with least squares in the one-step regression, the stationary start of the first regime (`start="stationary"`:
-  J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on the first regime); the case strings `"SK"`, `"SU"`, `"ST"` and
-  `"DG"` take `vol` with their start and detrending. A fixed start (`gamma0 != 0`, or `g0` with a case string) is
-  refused with more than one regime: the engine's paths of a fixed start are laid for a constant variance and
-  persistence, and under regimes they fail or lose accuracy for starts of moderate size. A path may have any number of
-  regimes: from six on the engine computes the transform by two sweeps over the regimes, the linear system of the lead
+  (`gls=cbar`, also with `weight_first(D)`), the one-step regression or the statistic that detrends first
+  (`detrend_first(D)`), each with a zero start, the stationary start of the first regime (`start="stationary"`:
+  J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on the first regime) or a fixed start (`gamma0`, or `g0` with a case
+  string; not with `weight_first`); the case strings `"SK"`, `"SU"`, `"ST"` and `"DG"` take `vol` with their start and
+  detrending. A fixed start under regimes is computed by the formula along parabolas alone: `verified=True` is an error,
+  the largest |c| times |gamma0|/omega_1 (omega scaled so that the mean of its square is one) may be at most 500, and
+  where a guard of the formula trips the value is NaN, with a warning. A path may have any number of
+  regimes: from six on (but for a fixed start) the engine computes the transform by two sweeps over the regimes, the linear system of the lead
   paper's section on the joint moment generating function (its differential equation) solved backward and forward by
   the 2 x 2 transfer matrix of each regime, at a cost linear in their number and with the same values to rounding (the
   C engine's `dfl_det_step.c`; the model `StepModel` of DFLimit.jl), so that a path with one regime per observation is

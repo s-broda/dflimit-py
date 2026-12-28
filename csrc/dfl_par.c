@@ -122,13 +122,14 @@ static void legendre(int n, double x, double *p)
     for (int k = 2; k < n; k++) p[k] = ((2 * k - 1) * x * p[k - 1] - (k - 1) * p[k - 2]) / k;
 }
 static double GX[NG], GW[NG], PLR[NG][NG], PLI[NG][NG], BARYG[NG];   /* PLR[n][g]: (2n+1) Re(i^n) P_n(x_g) */
+#define GSUBMAX 40                  /* the most geometric panels an octave (par_law_build) */
 static double XW1[NG], XW2[2 * NG], XW4[4 * NG], XW6[6 * NG];
 static double GA8X[8], GA8W[8], SGX12[12], SGW12[12];   /* (SGW12: the window of the shift of the argument) */
 /* the integral over [0, e/2] of the degree-d Legendre fit (L2 on [e/2, e]) of the values at the nodes of the gsub panels
  * of ratio 2^(1/gsub) that make up [e/2, e], in the variable of [e/2, e] (so times e/4); z = 0 is xi = -3 (extweights) */
 static void extweights(int gsub, int d, double *w)
 {
-    double Q[DEXT + 1], pa[DEXT + 3], pb[DEXT + 3], pl[DEXT + 2], ed[9];
+    double Q[DEXT + 1], pa[DEXT + 3], pb[DEXT + 3], pl[DEXT + 2], ed[GSUBMAX + 1];
     Q[0] = 2.0;
     for (int n = 1; n <= d; n++) {
         legendre(n + 2, -1.0, pa); legendre(n + 2, -3.0, pb);
@@ -410,7 +411,7 @@ struct par_law {
     int r, rr; double g02, lam, c0, Rt, mumax, taum; int nint, ndirect;
     par_tab *tabs[2];                 /* sg = +1 (q < 0) and sg = -1 (q > 0) */
     int ngap; double *gapF, *gapf;    /* the series on [-QG, QG] */
-    const double *xw; int gsub;
+    const double *xw; int gsub; double *xwown;   /* (xwown: the weights where they are the law's own, gsub > 6 or odd) */
     double cpk, zm;
     int *fslot;                       /* panel p (Julia's number, at p - 1): its first-panel rule's slot (from 1), 0 none */
     int nf; double *fz; cdouble *fE, *fC, *fN;
@@ -428,6 +429,9 @@ struct par_law {
     /* the transform */
     det_prep *P; det_model Mo; int hasMo; det_vmodel *VM; double cc;
 };
+/* the engine's model of the law (with regimes the inner one), and whether its start is a fixed one */
+static const det_model *law_mo(const par_law *Q) { return Q->VM ? &Q->VM->mr->Mo : &Q->Mo; }
+static int law_fixed(const par_law *Q) { return Q->VM ? Q->VM->start == 1 : Q->hasMo && Q->Mo.start == 1; }
 int par_law_neng(const par_law *Q) { return Q->neng; }
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect)
 {
@@ -447,7 +451,7 @@ static int ptw_init(ptw *w, const par_law *Q)
     w->Q = Q; int rr = Q->rr; w->ck[0] = w->ck[1] = 0.0;
     w->fx = NULL; w->mu = malloc(rr * sizeof(cdouble)); w->Bf = malloc(rr * (rr + 2) * sizeof(cdouble)); w->vals = malloc(rr * sizeof(cdouble));
     w->Cc = malloc((rr + 1) * sizeof(cdouble));
-    if (Q->hasMo && Q->Mo.start == 1) w->fx = det_fixt_alloc(Q->r);
+    if (law_fixed(Q)) w->fx = det_fixt_alloc(Q->r);
     if (Q->VM && Q->VM->step) return det_swork_init(&w->S, Q->VM);
     if (Q->VM) return det_vwork_init(&w->V, Q->VM, w->buf, sizeof w->buf);
     return det_work_init(&w->W, &Q->Mo, w->buf, sizeof w->buf);
@@ -462,7 +466,7 @@ static int ptw_parts(ptw *w, cdouble t, cdouble *ld, cdouble *mu, det_fixt *fx)
 {
     const par_law *Q = w->Q;
     if (Q->VM && Q->VM->step) return det_step_parts(&w->S, t, ld, mu);
-    if (Q->VM) return det_vol_parts(&w->V, t, ld, mu);
+    if (Q->VM) return det_vol_parts(&w->V, t, ld, mu, fx);
     cdouble th;
     return det_mgfparts(&w->W, Q->cc, t, &th, ld, mu, fx);
 }
@@ -509,7 +513,7 @@ static void expchk(ptw *w, const cdouble *C, const cdouble *Nc, const cdouble *m
  * fixed start's numerator into Nc (r), cf; with a fixed start the node's checks raise w->ck (expchk) */
 static int nodedata(ptw *w, double tau, cdouble *ld, cdouble *C, cdouble *Nc, cdouble *cf)
 {
-    const par_law *Q = w->Q; int r = Q->r, fixed = Q->hasMo && Q->Mo.start == 1;
+    const par_law *Q = w->Q; int r = Q->r, fixed = law_fixed(Q);
     cdouble *mu = w->mu;
     int rc = ptw_parts(w, CPX(0.0, tau), ld, mu, fixed ? w->fx : NULL);
     for (int m = 0; m <= r; m++) C[m] = m == 0 ? DONE : DZERO;
@@ -591,7 +595,7 @@ static void dir_body(int ch, void *v)
 }
 static int direct(par_law *Q, int m, const int *js, const double *zs, cdouble *lD, cdouble *Cz, cdouble *Nz, cdouble *cfz)
 {
-    int nt = dfl_nworkers(), fixed = Q->hasMo && Q->Mo.start == 1;
+    int nt = dfl_nworkers(), fixed = law_fixed(Q);
     double ck1[2] = {0.0, 0.0};
     dir_ctx d = {Q, m, js, zs, lD, Cz, Nz, cfz, 1, 0, ck1};
     if (nt == 1 || m < 16 * nt) dir_body(0, &d);
@@ -645,9 +649,9 @@ static void tauinterp(const par_law *Q, int m, const int *js, const double *zs, 
 }
 
 /* the grid in z and the data at its nodes (grid2) */
-static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phmax, int ntau, int interp, int gsub, char *err, size_t errlen)
+static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phmax, int ntau, int interp, int gsub, int shifted, char *err, size_t errlen)
 {
-    int r = Q->r, rr = Q->rr, fixed = Q->hasMo && Q->Mo.start == 1; double g02 = Q->g02;
+    int r = Q->r, rr = Q->rr, fixed = law_fixed(Q); double g02 = Q->g02;
     ptw *w0 = malloc(sizeof *w0);
     if (ptw_init(w0, Q)) { free(w0); snprintf(err, errlen, "out of memory"); return 1; }
     double tp = 1e-6; cdouble ld;
@@ -716,6 +720,9 @@ static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phma
     for (;;) {
         int n = zz.n;
         double rate = fabs(cimag(LL.v[n - 1]) - cimag(LL.v[n - 2])) / (2 * (zz.v[n - 1] - zz.v[n - 2])) + 0.05;
+        /* (GLS detrending with a fixed start that is in the denominator, model_gls_fixed: far below the unit root V is
+         * concentrated near J(0)^2 int delta_0^2, and the phase g0^2 Im cf of the start's mean shift is the larger one) */
+        if (shifted) rate += g02 * fabs(cimag(CF.v[n - 1]) - cimag(CF.v[n - 2])) / (zz.v[n - 1] - zz.v[n - 2]);
         double h = dmin(zlo * (ratio_up - 1), phmax / rate), zhi = zlo + h;
         for (int g = 0; g < NG; g++) zn[g] = (zlo + zhi) / 2 + h / 2 * GX[g];
         if (direct(Q, NG, NULL, zn, lb, cb, nb, fb)) { free(cb); free(nb); goto eig3; }
@@ -2469,7 +2476,7 @@ void par_law_free(par_law *Q)
     free(Q->edges); free(Q->z); free(Q->E); free(Q->LE); free(Q->C); free(Q->N);
     tab_free(Q->tabs[0]); tab_free(Q->tabs[1]);
     free(Q->gapF); free(Q->gapf); free(Q->fslot); free(Q->fz); free(Q->fE); free(Q->fC); free(Q->fN); free(Q->mu0);
-    free(Q->pkY); free(Q->pkR); free(Q->pkok);
+    free(Q->xwown); free(Q->pkY); free(Q->pkR); free(Q->pkok);
     dfl_design_free(&Q->D); free(Q->vbr); free(Q->vom); free(Q->vc);
     if (Q->hasMo) det_model_free(&Q->Mo);
     if (Q->P) det_prep_release(Q->P);
@@ -2515,6 +2522,12 @@ static int peakroots(par_law *Q)
     }
     return 0;
 }
+/* the largest |c gamma0| (int delta_0^2)^{1/2} (with regimes over omega_1) of GLS detrending with a fixed start that is in the
+ * denominator (model_gls_fixed), for c0 = 0 and for c0 != 0; for an intercept delta_0 = 1.  Up to it the values that pass the
+ * guards are within 1e-5 of the inversion on paths; beyond, with c0 != 0, F was off by up to 6e-4 on the turning side without
+ * a sign (GLS_FIXED_CG, GLS_FIXED_CG0 of DFPar.jl) */
+#define GLS_FIXED_CG 200.0
+#define GLS_FIXED_CG0 50.0
 /* the law of (D, c, a): the checks of the arguments are the caller's (dfl_par_api.c); here the model (the engine's with its
  * start, or the volatility model) and the grid (parab2) */
 int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **out, char *err, size_t errlen)
@@ -2541,7 +2554,7 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
         dfl_det_opts o; dfl_det_defaults(&o);
         o.c0 = a->c0; o.start = a->start; o.gamma0 = a->gamma0; o.gls = a->gls; o.vol = a->vol;
         double c1 = c;
-        if (det_vol_args("dist_cdf", D, c, &o, 0, &Q->VM, &c1, err, errlen)) { par_law_free(Q); return 1; }
+        if (det_vol_args("dist_cdf", D, c, &o, 0, 1, &Q->VM, &c1, err, errlen)) { par_law_free(Q); return 1; }
         if (!Q->VM) cc = c1;
     }
     if (!Q->VM) {
@@ -2550,17 +2563,47 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
         Q->hasMo = 1; Q->r = Q->Mo.r; Q->cc = cc;
     } else { Q->r = Q->VM->r; Q->cc = 0.0; }
     Q->rr = imax(Q->r, 1);
-    int fixed = Q->hasMo && Q->Mo.start == 1;
-    Q->g02 = fixed ? Q->Mo.g0 * Q->Mo.g0 : 0.0;
-    Q->lam = 0.5 + (fixed ? Q->Mo.kappa * Q->g02 : 0.0);
-    /* a fixed start: finer panels from |c g0| = 25 and from |c g0| = 80, and the transforms at every node from |c g0| = 25 */
-    double cg = fixed ? fabs(cmin * Q->Mo.g0) : 0.0;
-    int lvl = cg >= 80 ? 2 : cg >= 25 ? 1 : 0;
+    int fixed = law_fixed(Q);
+    const det_model *Mi = law_mo(Q);
+    Q->g02 = fixed ? Mi->g0 * Mi->g0 : 0.0;
+    Q->lam = 0.5 + (fixed ? Mi->kappa * Q->g02 : 0.0);
+    /* a fixed start: finer panels from |c g0| = 25 and from |c g0| = 80, and the transforms at every node from |c g0| = 25.
+     * With regimes the start counts in units of the standard deviation of the first one, gamma0/omega_1, the finer panels
+     * without the interpolation in z^2 are taken always, and the finest from 60 on (by the thresholds above one law in a
+     * hundred with |c| gamma0/omega_1 <= 25 was left unresolved, with F off by up to 7e-2) */
+    double cg = fixed ? fabs(cmin * Mi->g0) / (Q->VM ? Q->VM->om[0] : 1.0) : 0.0;
+    int shifted = fixed && Mi->cq != 0;              /* (GLS detrending, the start in the denominator: model_gls_fixed) */
+    if (shifted) {
+        /* (the norm of B y - bq/2 = s: |s|^2 = int delta_0^2) */
+        int N = Mi->N; double nn = 0, cgm = a->c0 == 0 ? GLS_FIXED_CG : GLS_FIXED_CG0;
+        for (int i = 0; i < N; i++) { double t = -Mi->bq[i] / 2; for (int j = 0; j < N; j++) t += Mi->P->B[i + (size_t) j * N] * Mi->yb[j]; nn += t * t; }
+        double cgd = cg * sqrt(nn);
+        if (!(cgd <= cgm * (1 + 1e-12))) {                           /* (a value at the limit itself, up to rounding) */
+            snprintf(err, errlen, "GLS detrending with a fixed start and trend functions that do not vanish at the origin: the largest |c| times |gamma0| (int delta_0^2)^{1/2}, delta_0 the function of the span that is one at the origin (with regimes over omega_1), must be at most %g, and %g with c0 != 0; it is %.4g here",
+                     GLS_FIXED_CG, GLS_FIXED_CG0, cgd);
+            par_law_free(Q); return 1;
+        }
+    }
+    int lvl = cg >= (Q->VM ? 60 : 80) ? 2 : cg >= 25 || (fixed && Q->VM) ? 1 : 0;
     int gsub = !fixed ? 1 : (lvl == 0 ? 2 : lvl == 1 ? 4 : 6);
-    double ratio_up = lvl == 0 ? 1.5 : lvl == 1 ? 1.2 : 1.1, phmax = lvl == 0 ? 4.0 : lvl == 1 ? 2.0 : 1.0;
+    double ratio_up = lvl == 0 ? 1.5 : lvl == 1 ? 1.2 : 1.1, phmax = lvl == 0 ? 4.0 : lvl == 1 ? 2.0 : 1.0, zg = 2.0;
     int interp = lvl == 0;
+    if (shifted) {
+        /* the start adds Vm = g0^2 Im cf'(0) to the mean of V, and the transform the factor exp(i z^2 Vm) about: the geometric
+         * panels end at z = 1 (above it grid2 counts that phase), the last of them with at most 6 radians of it */
+        ptw *w = malloc(sizeof *w); cdouble ld; int bad = !w || ptw_init(w, Q);
+        if (!bad) bad = ptw_parts(w, CPX(0.0, 1e-4), &ld, w->mu, w->fx);
+        if (bad) { free(w); par_law_free(Q); snprintf(err, errlen, "the formula along parabolas: the transform failed near the origin"); return 1; }
+        double Vm = Q->g02 * fabs(cimag(w->fx->cf)) / 1e-4;
+        ptw_free(w); free(w);
+        zg = 1.0; gsub = (int) dclamp(ceil(2 * log(2) * Vm / 6), gsub, GSUBMAX);
+    }
     Q->gsub = gsub; Q->xw = gsub == 1 ? XW1 : gsub == 2 ? XW2 : gsub == 4 ? XW4 : XW6;
-    if (grid2(Q, 1e-13, 2.0, ratio_up, phmax, NTAU, interp, gsub, err, errlen)) { par_law_free(Q); return 1; }
+    if (gsub != 1 && gsub != 2 && gsub != 4 && gsub != 6) {
+        if (!(Q->xwown = malloc((size_t) gsub * NG * sizeof(double)))) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
+        extweights(gsub, DEXT, Q->xwown); Q->xw = Q->xwown;
+    }
+    if (grid2(Q, 1e-13, zg, ratio_up, phmax, NTAU, interp, gsub, shifted, err, errlen)) { par_law_free(Q); return 1; }
     Q->cpk = Q->VM ? 0.0 : dmax(cc, 0.0);
     if (peakroots(Q)) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
     Q->zm = sqrt(Q->taum);

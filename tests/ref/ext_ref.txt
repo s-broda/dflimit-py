@@ -252,11 +252,8 @@ err volpath break dates 0.5, 0.3 | strictly increasing
 err volpath one omega for two regimes | one standard deviation omega per regime
 err volpath omega -1 | finite and positive
 err dist_cdf vol, c = 2 | must be at most 0
-err dist_cdf vol, fixed start gamma0 = 1 | fixed start (gamma0 != 0) is not computed
 err dist_cdf vol, stationary start, c = 0 on the first regime | needs c < 0 on the first regime
 err dist_cdf vol, detrend_first and gls = -13.5 | detrends first already
-err dist_cdf vol, gls = -13.5 and a stationary start | zero start only
-err dist_cdf vol, detrend_first and a stationary start | zero start only
 err dist_cdf vol, three c for two regimes | one value per regime
 err dist_cdf c a vector without vol | needs a volatility path
 err dist_cdf vol and rho = 0.5 | rho and vol together

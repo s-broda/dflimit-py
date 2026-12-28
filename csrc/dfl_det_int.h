@@ -106,7 +106,7 @@ static inline const double *det_gl(int n, const double **w) { return dfl_rule(n,
 
 /* ---- the prepared design (Prep of DFDet.jl) ---- */
 typedef struct {
-    int K, np, deg, loc, first;      /* K: that of the prepared design (k after GLS detrending); np pieces, coefficients of degree deg */
+    int K, np, deg, loc, first;      /* first: that of the design (dfl_design); K: that of the prepared design (k after GLS detrending); np pieces, coefficients of degree deg */
     int Kd;                          /* the number of regressors of the design (the columns of C) */
     double *br;                      /* np + 1 */
     double *C;                       /* np blocks of (deg + 1) x K */
@@ -152,6 +152,15 @@ int det_keep_eig(int N, const double *A, double **Dv, double **L, int *r, int *r
 int det_gls_directions(const dfl_design *D, double **Zout);
 void det_delta_blocks(const dfl_design *D, int k, const double *Z, double *Cd, double *Cd1, double *Cd2);
 void det_evblk(const dfl_design *D, int k, const double *Cs, int j, double r, double *out);
+/* the directions, the functions and the matrix H of GLS detrending at cbar (gls_parts of DFDet.jl): k directions, the
+ * basis g (p functions) and the jump dates jl of prep_gls, eta = H ell (k x N), hx the column of J(0) in eta with the first
+ * observation weighted, Psi, Gd (k x k), Phid (k x p), delta(1), delta(0) and the coefficients Cd1 of delta' (np blocks of
+ * (deg + 1) x k); k = 0: no direction is estimated (the arrays NULL) */
+typedef struct { int weighted, k, p, nj, N; double *Cd1, *g, *jl, *H, *hx, *Psi, *Phid, *Gd, *delta1, *delta0; } det_gls;
+int det_gls_make(const dfl_design *D, double cbar, det_gls *q, char *err, size_t errlen);
+void det_gls_free(det_gls *q);
+/* the refusals of detrend_first and weight_first (dfl_det_design.c; the messages of DFDet.jl) */
+extern const char *DET_FIRST_GLS_MSG, *DET_WEIGHT_GLS_MSG, *DET_WEIGHT_FIXED_MSG;
 /* the design's values at r */
 void det_dval(const dfl_design *D, double r, double *out);
 /* Gram matrix of the columns of the piecewise polynomials F[j] ((deg+1) x n each, np blocks) on [0, 1] */
@@ -168,9 +177,15 @@ typedef struct {
     double a, kappa;
     double *yb;                      /* N */
     int own;                         /* A, B, L, Dv owned (the stationary start) */
+    double *bq, cq;                  /* the start in the denominator (GLS detrending, model_gls_fixed): bq (N) and cq; zeros otherwise */
+    det_prep *Pown;                  /* P where the model owns it (GLS detrending with a start that a trend function absorbs,
+                                      * whose basis has that function); NULL: P is the caller's */
 } det_model;
 int det_model_make(const det_prep *P, int start, double g0, det_model *Mo, char *err, size_t errlen);
 void det_model_free(det_model *Mo);
+/* the fields of a normal start with the M x M matrices A and B, which the model then owns: the eigenvalues of A, a, kappa
+ * (Mo->P is the caller's to set) */
+void det_model_stat(det_model *Mo, int M, double *A, double *B);
 
 /* ---- the transform (dfl_det_mgf.c) ---- */
 typedef struct {                     /* the data of the fixed start at one t (FixT) */
@@ -212,8 +227,10 @@ cdouble det_detlog_piv(det_work *W, double c, cdouble s, cdouble t, cdouble th, 
  * covariance kernel kern(r, u, ctx) in place of the Ornstein-Uhlenbeck one, the keyword kern of DFDet.jl) */
 int det_eigtop(const det_prep *P, double c, int m, int stat, double *l1, double *l2);
 int det_eigtop_k(const det_prep *P, int m, double (*kern)(double r, double u, const void *ctx), const void *ctx, double *l1, double *l2);
-int det_eigtop_q(const det_prep *P, double c, int m, double *l1, double *l2);
-int det_eigtop_qk(const det_prep *P, int m, double (*kern)(double r, double u, const void *ctx), const void *ctx, double *l1, double *l2);
+/* (eigtop_q with the matrix B of the denominator given; v0 > 0: a normal start of that variance, J(0) the last functional
+ * and B of P->N + 1 rows; det_eigtop_qk then needs its term in the kernel) */
+int det_eigtop_q(const det_prep *P, double c, int m, const double *B, double v0, double *l1, double *l2);
+int det_eigtop_qk(const det_prep *P, int m, double (*kern)(double r, double u, const void *ctx), const void *ctx, const double *B, double v0, double *l1, double *l2);
 double det_e0r(double z);
 
 /* ---- the volatility and persistence regimes (src/DFDet_vol.jl): the model (dfl_det_path.c) and its transform
@@ -225,9 +242,10 @@ double det_e0r(double z);
  * (-1: not in ell), the padded matrices A, B (N x N) and Lx (N x r) of the design and the eigenvalues Dv.  The start: 0
  * zero (N = Ne), or 2 a normal start of variance v0 (the stationary start of the first regime unless det_vol_model is given
  * another), where J(0) is one more functional: N = Ne + 1 and A, B, Lx, Dv are the matrices of the engine's stationary
- * start (A bordered by b/2 and -1/2, B by zeros).  The path: nreg regimes, lam (nreg + 1) the boundaries, om the scaled
- * standard deviations, cr the c.  (The fixed start under regimes, vol_qf of DFDet.jl, is not ported: its distribution is
- * refused in every language.) */
+ * start, of the inner model, with zeros at the regime boundaries; or 1 a fixed start J(0) = g0 (N = Ne), whose shift yb and
+ * start in the denominator bq are those of the inner model, padded (its constant cq there), computed by the formula along
+ * parabolas alone.  The path: nreg regimes, lam (nreg + 1) the boundaries, om the scaled
+ * standard deviations, cr the c. */
 struct det_model_ref;
 typedef struct det_vmodel {
     struct det_model_ref *mr;
@@ -235,7 +253,8 @@ typedef struct det_vmodel {
     int nreg; double *lam, *om, *cr;
     int np; double *L, *om2, *c;
     int Ne; int *bpos;
-    int start, N; double v0;
+    int start, N; double v0, g0;
+    double *yb, *bq;                 /* N (the model by two sweeps: NULL) */
     double *A, *B, *Lx, *Dv;
     int r, rp, rm;
     double cmin;
@@ -264,18 +283,18 @@ typedef struct {
 int det_vwork_init(det_vwork *W, const det_vmodel *VM, void *buf, size_t bytes);
 void det_vwork_free(det_vwork *W);
 /* the transform at t (mgfparts of a VolModel): log D_V(t) = sum_j (c_j + theta_j) L_j + log det{I - 2 (t B + Gamma) Sigma}
- * and the r reciprocal roots mu (with a normal start B, Gamma and Sigma those of (ell, J(0))); 1 if the eigenvalue routine
- * fails */
-int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu);
+ * and the r reciprocal roots mu (with a normal start B, Gamma and Sigma those of (ell, J(0))), and with a fixed start its
+ * data into fx (NULL: not wanted); 1 if the eigenvalue routine fails */
+int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu, det_fixt *fx);
 /* D(s, t) = exp{sum_j (c_j + theta_j) L_j} det{I - 2 (s A + t B + Gamma) Sigma} (vol_dval) */
 cdouble det_vol_dval(const det_vmodel *VM, cdouble s, cdouble t);
 /* t_* of the volatility model (vol_tstar) */
 int det_vol_tstar(const det_vmodel *VM, double *ts, int *mult, char *err, size_t errlen);
 /* the cached model (vol_model) of the design D (with D->first the statistic that detrends first) with the regimes of v at
- * the c of the regimes (cr, nreg values): start DFL_START_ZERO, or DFL_START_STAT (a normal start, its variance v0 that of
- * the stationary law of the first regime, om_1^2/(-2 c_1), where v0 is NaN), and GLS detrending at gls = cbar (NaN: least
- * squares; zero start); a reference (det_vol_release) */
-det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, double v0, char *err, size_t errlen);
+ * the c of the regimes (cr, nreg values): start DFL_START_ZERO, DFL_START_FIXED (J(0) = g0), or DFL_START_STAT (a normal
+ * start, its variance v0 that of the stationary law of the first regime, om_1^2/(-2 c_1), where v0 is NaN), and GLS
+ * detrending at gls = cbar (NaN: least squares); a reference (det_vol_release) */
+det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, double v0, char *err, size_t errlen);
 void det_vol_release(det_vmodel *VM);
 /* the Gauss-Legendre nodes per panel of the Nystrom estimate of t_* (NYSTROM_M of DFDet.jl: the least squares designs of
  * the engine, eigtop, and both estimates of the volatility model; 16, which the tests lower at 55 regimes) */
@@ -291,7 +310,7 @@ extern int DET_NYSTROM_M;
  * det{I - 2 (s A + t B - b_1/2 E_11) Sigma}.  The cost of one evaluation is linear in the number of regimes.  The cached
  * model (step_model) of the design D (with D->first the statistic that detrends first) with the regimes of v at the c of the
  * regimes cr: start DFL_START_ZERO, or DFL_START_STAT (the stationary start of the first regime, om_1^2/(-2 c_1)); gls = cbar
- * GLS detrending (NaN: least squares; zero start); a reference (det_vol_release), with step = 1 */
+ * GLS detrending (NaN: least squares); a reference (det_vol_release), with step = 1 */
 det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen);
 /* the work space of the two sweeps at one t (StepWork): the sub-steps (the steps cut where |theta| h > STEP_HMAX), the
  * backward solution, its scale and the tails T_j at their left ends, the running integrals, the point functionals met by the
@@ -408,7 +427,7 @@ double det_vsum(const det_path *CP, double y, int cdf);
 /* the checks of the arguments with a volatility path (o->vol) and its model (*VM, a reference; NULL for one regime, which
  * the engine itself computes at *c1): the model with a functional per regime (det_vol_model) below DFL_STEP_MIN regimes
  * and always with dense = 1 (the seasonal statistic), the model by two sweeps (det_step_model) from there on */
-int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, det_vmodel **VM, double *c1, char *err, size_t errlen);
+int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, int fixed, det_vmodel **VM, double *c1, char *err, size_t errlen);
 /* the t-ratio with a normal component (cov_eval, cov_quantile): o->rho != 1, o->vol NULL */
 int det_cov_dist(int kind, const dfl_design *D, int n, const double *x, double c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 int det_cov_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);

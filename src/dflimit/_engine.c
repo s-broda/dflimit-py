@@ -251,7 +251,8 @@ static PyObject *py_threads(PyObject *self, PyObject *args)
  * ===================================================================================================================== */
 
 /* a design of the Python class Design: the tuple (br, C, K, deg, loc, first), br and C as bytes (np + 1 and np (deg + 1) K
- * doubles).  The copies made for the alignment are freed by design_release (also after an error). */
+ * doubles), first the statistic (0 the one-step regression, 1 detrending first, 2 GLS detrending with the first
+ * observation weighted).  The copies made for the alignment are freed by design_release (also after an error). */
 typedef struct { dfl_design D; double *brc, *Cc; } design_arg;
 static void design_release(design_arg *a) { PyMem_Free(a->brc); PyMem_Free(a->Cc); a->brc = a->Cc = NULL; }
 static int design_in(PyObject *t, design_arg *a)
@@ -270,6 +271,11 @@ static int design_in(PyObject *t, design_arg *a)
         PyErr_SetString(PyExc_ValueError, "the design's break points and coefficients do not match");
         return -1;
     }
+    if (first < 0 || first > 2) {
+        design_release(a);
+        PyErr_SetString(PyExc_ValueError, "the statistic of the design must be 0, 1 or 2");
+        return -1;
+    }
     /* (the engine only reads a design: the break points increase from 0 to 1, the coefficients are finite) */
     int ok = br[0] == 0 && br[nb - 1] == 1;
     for (int j = 1; j < nb && ok; j++) ok = br[j] > br[j - 1];
@@ -280,7 +286,7 @@ static int design_in(PyObject *t, design_arg *a)
         return -1;
     }
     a->D.K = K; a->D.np = nb - 1; a->D.deg = deg; a->D.br = (double *) br; a->D.C = (double *) C;
-    a->D.loc = loc != 0; a->D.first = first != 0;
+    a->D.loc = loc != 0; a->D.first = first;
     return 0;
 }
 /* the tuple (br, C, K, deg, loc, first) of a design built by the engine (a new reference, NULL with an exception) */
@@ -451,6 +457,20 @@ static PyObject *py_design_first(PyObject *self, PyObject *args)
     design_release(&a);
     return design_result(rc, &D, err);
 }
+/* design_weight(design) -> design tuple: dfl_design_weight_first */
+static PyObject *py_design_weight(PyObject *self, PyObject *args)
+{
+    PyObject *dt;
+    design_arg a;
+    int rc = 0;
+    dfl_design D; memset(&D, 0, sizeof D);
+    char err[ERRLEN] = "";
+    if (!PyArg_ParseTuple(args, "O:design_weight", &dt)) return NULL;
+    if (design_in(dt, &a)) return NULL;
+    rc = dfl_design_weight_first(&a.D, &D, err, sizeof err);
+    design_release(&a);
+    return design_result(rc, &D, err);
+}
 /* design_matrix(X, n, K, TB or None, tol, maxdeg, minlen) -> (design tuple, warning): dfl_design_from_matrix (X the bytes
  * of the n x K matrix in column-major order, TB the bytes of C ints) */
 static PyObject *py_design_matrix(PyObject *self, PyObject *args)
@@ -596,7 +616,7 @@ static int det_run(int op, const dfl_design *D, int n, const double *x, double c
     case DET_PT_ENV: return dfl_det_pt_envelope(D, n, x, p0, ipar(p1), p2, out, err, errlen);
     case DET_LM_CDF: return dfl_det_lm_cdf(D, n, x, c, out, err, errlen);
     case DET_MZA_CDF: return dfl_det_mza_cdf(D, n, x, c, p0, o, out, err, errlen);
-    case DET_MSB_CDF: return dfl_det_msb_cdf(D, n, x, c, p0, out, err, errlen);
+    case DET_MSB_CDF: return dfl_det_msb_cdf_start(D, n, x, c, p0, o->start, o->gamma0, out, err, errlen);
     case DET_Q: return dfl_det_quantile(D, n, x, c, p0, p1, o, out, err, errlen);
     case DET_Q_OLD: return dfl_det_quantile_old(D, n, x, c, p0, p1, o, out, err, errlen);
     case DET_COEF_Q: return dfl_det_coef_quantile(D, n, x, c, p0, p1, o, out, err, errlen);
@@ -613,7 +633,7 @@ static int det_run(int op, const dfl_design *D, int n, const double *x, double c
         case DET_PT_Q: rc = dfl_det_pt_quantile(D, x[k], p0, ipar(p1), p2, &out[k], err, errlen); break;
         case DET_LM_Q: rc = dfl_det_lm_quantile(D, x[k], c, &out[k], err, errlen); break;
         case DET_MZA_Q: rc = dfl_det_mza_quantile(D, x[k], c, p0, p1, p2, o, &out[k], err, errlen); break;
-        case DET_MSB_Q: rc = dfl_det_msb_quantile(D, x[k], c, p0, &out[k], err, errlen); break;
+        case DET_MSB_Q: rc = dfl_det_msb_quantile_start(D, x[k], c, p0, o->start, o->gamma0, &out[k], err, errlen); break;
         default: snprintf(err, errlen, "unknown operation %d of the general engine", op); return 1;
         }
         warn_take(w);
@@ -836,8 +856,8 @@ done:
 }
 /* det_x(op, design, x, c, opts, method, N, umax, tol, p0, p1) -> (bytearray out, bytearray errest, warning): the
  * point-optimal statistic (DET_PT_CDF, DET_PT_PDF with p0 = cbar; DET_PT_Q with p0 = cbar; DET_PT_POW with p0 = cbar,
- * p1 = level, out the critical value and the power at c; DET_PT_ENV with p0 = level) and DET_COEF_GP, with the method of
- * dfl_det_pt_x (0 automatic, 5 the single inversion of Bao and Kan, 7 the fixed grid; N, umax 0 for the grid's defaults,
+ * p1 = level, out the critical value and the power at c; DET_PT_ENV with p0 = level; the start and the fixed start of
+ * opts: dfl_det_pt_start and its companions) and DET_COEF_GP, with the method of dfl_det_pt_x (0 automatic, 5 the single inversion of Bao and Kan, 7 the fixed grid; N, umax 0 for the grid's defaults,
  * given > 0 they choose the grid; tol NaN for 1e-12); errest NaN on the grid (DET_PT_POW, DET_PT_ENV: none) */
 static PyObject *py_det_x(PyObject *self, PyObject *args)
 {
@@ -856,12 +876,12 @@ static PyObject *py_det_x(PyObject *self, PyObject *args)
     for (int k = 0; k < n + 2; k++) eo[k] = NAN;
     int nout = op == DET_PT_POW ? 2 : n;
     switch (op) {
-    case DET_PT_CDF: case DET_PT_PDF: WARN_CALL(rc = dfl_det_pt_x(op == DET_PT_CDF ? 2 : 1, &a.D, n, x, p0, c, method, N, umax, tol, out, eo, err, sizeof err), &w); break;
+    case DET_PT_CDF: case DET_PT_PDF: WARN_CALL(rc = dfl_det_pt_start(op == DET_PT_CDF ? 2 : 1, &a.D, n, x, p0, c, o.start, o.gamma0, method, N, umax, tol, out, eo, err, sizeof err), &w); break;
     case DET_PT_Q:
-        ENGINE_CALL(warn_reset(); for (int k = 0; k < n && !rc; k++) { rc = dfl_det_pt_quantile_x(&a.D, x[k], p0, method, N, umax, tol, &out[k], &eo[k], err, sizeof err); warn_take(&w); });
+        ENGINE_CALL(warn_reset(); for (int k = 0; k < n && !rc; k++) { rc = dfl_det_pt_quantile_start(&a.D, x[k], p0, o.start, o.gamma0, method, N, umax, tol, &out[k], &eo[k], err, sizeof err); warn_take(&w); });
         break;
-    case DET_PT_POW: WARN_CALL(rc = dfl_det_pt_power_x(&a.D, p0, c, p1, method, N, umax, tol, &out[0], &out[1], err, sizeof err), &w); break;
-    case DET_PT_ENV: WARN_CALL(rc = dfl_det_pt_envelope_x(&a.D, n, x, p0, method, N, umax, tol, out, err, sizeof err), &w); break;
+    case DET_PT_POW: WARN_CALL(rc = dfl_det_pt_power_start(&a.D, p0, c, p1, o.start, o.gamma0, method, N, umax, tol, &out[0], &out[1], err, sizeof err), &w); break;
+    case DET_PT_ENV: WARN_CALL(rc = dfl_det_pt_envelope_start(&a.D, n, x, p0, o.start, o.gamma0, method, N, umax, tol, out, err, sizeof err), &w); break;
     case DET_COEF_GP: WARN_CALL(rc = dfl_det_coef_cdf_gp_x(&a.D, n, x, c, &o, method, N, umax, tol, out, eo, err, sizeof err), &w); break;
     default: PyErr_Format(PyExc_ValueError, "unknown operation %d of det_x", op); goto done;
     }
@@ -936,6 +956,7 @@ static PyMethodDef METHODS[] = {
     {"design_trend", py_design_trend, METH_VARARGS, "design_trend(p, legendre=0) -> design: dfl_design_trend, dfl_design_ltrend"},
     {"design_perron", py_design_perron, METH_VARARGS, "design_perron(model, lam) -> design: dfl_design_perron"},
     {"design_first", py_design_first, METH_VARARGS, "design_first(design) -> design: dfl_design_detrend_first"},
+    {"design_weight", py_design_weight, METH_VARARGS, "design_weight(design) -> design: dfl_design_weight_first"},
     {"design_matrix", py_design_matrix, METH_VARARGS, "design_matrix(X, n, K, TB, tol, maxdeg, minlen) -> (design, warning): dfl_design_from_matrix"},
     {"design_fdesign", py_design_fdesign, METH_VARARGS, "design_fdesign(f, K, breaks, tol, maxdeg, sub) -> design: dfl_design_fdesign"},
     {"design_value", py_design_value, METH_VARARGS, "design_value(design, r) -> the regressors at r: dfl_design_value"},

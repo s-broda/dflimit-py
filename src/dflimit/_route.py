@@ -42,8 +42,8 @@ start : {None, "zero", "fixed", "stationary"}, optional
     With a design: the start (``None``: ``"fixed"`` when ``g0 != 0``, else ``"zero"``; ``"stationary"`` needs
     ``c < 0``); with a case string the start is that of the case and ``start`` must not be given.
 gls : float, optional
-    With a design: GLS detrending at cbar = ``gls`` < 0 (the data quasi-differenced at 1 + gls/n; zero start); the
-    default is least squares. Not with a case string (case DG is the GLS-detrended trend at cbar = -13.5)."""
+    With a design: GLS detrending at cbar = ``gls`` < 0 (the data quasi-differenced at 1 + gls/n), with every start
+    (`dist_cdf`; with `weight_first` a zero or a stationary one); the default is least squares. Not with a case string (case DG is the GLS-detrended trend at cbar = -13.5)."""
 
 
 def dfl_engine(engine):
@@ -186,6 +186,25 @@ def warn_lines(*msgs):
             if line and line not in seen:
                 seen.add(line)
                 warn(line)
+
+
+def design_text(m, D):
+    """The name of the design in the engine's messages that refer to it (the engine has no names: "the design does not
+    contain it" of the LM statistic's refusal becomes "the design <name> does not contain it", as in DFLimit.jl), and the
+    options in the words of the Python functions (py_text)."""
+    if D is None:
+        return py_text(m)
+    for a in ("does not contain it", "is such a design", "has no intercept"):
+        m = m.replace(f"; the design {a}", f"; the design {D.name} {a}")
+    return py_text(m)
+
+
+def route(op, S, *args):
+    """The router (_engine.route) for the computation S, its errors in the words of the Python functions."""
+    try:
+        return _engine.route(op, route_tuple(S), *args)
+    except ValueError as e:
+        raise ValueError(design_text(str(e), S.design)) from None
 
 
 def design_tuple(S):

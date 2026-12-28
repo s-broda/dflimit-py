@@ -284,3 +284,105 @@ def det_check(got, r):
     d[(np.isnan(got) & np.isnan(want)) | (np.isinf(want) & (got == want))] = 0
     tol = r["tol"] * np.maximum(1, np.abs(want)) if r["fn"] == "mom" else np.full(want.shape, r["tol"])
     return float(np.max(d)) if d.size else 0.0, bool(np.all(d <= tol))
+
+
+def start_file(path=None):
+    """ref/start_ref.txt (or the file path), the reference of the starts and of the weighted first observation: the
+    designs, the regimes, and the lines parsed: tag, design id, regimes, options, and the numbers after the law or the
+    text of the error."""
+    import dflimit
+    D, V, L = {}, {0: None}, []
+    with open(path or os.path.join(REF, "start_ref.txt")) as fh:
+        for line in fh:
+            line, _, text = line.partition(" | ")
+            v = line.split()
+            if not v or v[0] == "#":
+                continue
+            tag, bad = v[0], v[-1] == "ERR"
+            if bad:
+                v = v[:-1]
+            if tag == "D":
+                i, K, npc, deg, loc, first = (int(t) for t in v[1:7])
+                a = [_f(t) for t in v[7:]]
+                C = np.array(a[npc + 1:]).reshape(npc, K, deg + 1).transpose(0, 2, 1)
+                D[i] = dflimit.Design(a[:npc + 1], C, loc=bool(loc), first=first == 1, weighted=first == 2)
+                continue
+            if tag == "V":
+                n = int(v[2])
+                V[int(v[1])] = dflimit.volpath([_f(t) for t in v[3:2 + n]], [_f(t) for t in v[2 + n:]])
+                continue
+            r = {"tag": tag, "id": int(v[1]), "vid": 0, "gls": None, "c0": 0.0, "text": text.strip() if bad else None,
+                 "line": " ".join(v[:9])}
+            if tag[0] == "P":
+                r.update(start=STARTS[int(v[2])], gamma0=_f(v[3]))
+                k = 4
+            else:
+                gl, nc = _f(v[5]), int(v[7])
+                r.update(vid=int(v[2]), start=STARTS[int(v[3])], gamma0=_f(v[4]), gls=None if math.isnan(gl) else gl,
+                         c0=_f(v[6]), c=[_f(t) for t in v[8:8 + nc]])
+                k = 8 + nc
+            r["a"] = [_f(t) for t in v[k:]]
+            L.append(r)
+    return D, V, L
+
+
+# the tolerance of a tag of start_ref.txt, absolute, and whether relative to max(1, |value|) (those of the C engine's
+# test, c/dfl_test_start.c)
+START_TOL = {"F": (1e-10, False), "f": (1e-10, True), "Q": (1e-9, False), "C": (1e-8, False), "L": (1e-8, False),
+             "M": (1e-8, True), "S": (1e-8, False), "s": (1e-8, False), "Z": (1e-8, False), "z": (1e-8, True),
+             "PF": (1e-9, False), "Pf": (1e-9, False), "PQ": (1e-9, True), "PW": (1e-9, True), "PE": (1e-9, False)}
+
+
+def start_value(r, D, V):
+    """The package's values for a line of start_ref.txt and the reference values (None for a refusal)."""
+    import dflimit as d
+    G, a, tag = D[r["id"]], r["a"], r["tag"]
+    bad = r["text"] is not None
+    kw = dict(start=r["start"], gamma0=r["gamma0"])
+    if tag[0] == "P":
+        if tag in ("PF", "Pf"):
+            n = int(a[2])
+            f = d.pt_cdf if tag == "PF" else d.pt_pdf
+            return f(G, np.array(a[3:3 + n]), a[0], a[1], **kw), None if bad else a[3 + n:]
+        if tag == "PQ":
+            return d.pt_quantile(G, a[1], a[0], **kw), None if bad else a[2:]
+        if tag == "PW":
+            return d.pt_power(G, a[0], a[1], level=a[2], **kw), None if bad else a[3:]
+        n = int(a[1])
+        return d.pt_envelope(G, np.array(a[2:2 + n]), level=a[0], **kw), None if bad else a[2 + n:]
+    c = r["c"][0] if len(r["c"]) == 1 else np.array(r["c"])
+    if tag in ("F", "f"):
+        n = int(a[0])
+        f = d.dist_cdf if tag == "F" else d.dist_pdf
+        return f(G, np.array(a[1:1 + n]), c, gls=r["gls"], c0=r["c0"], vol=V[r["vid"]], **kw), None if bad else a[1 + n:]
+    if tag == "Q":
+        return d.dist_quantile(G, a[0], c, gls=r["gls"], c0=r["c0"], vol=V[r["vid"]], **kw), None if bad else a[1:]
+    assert r["vid"] == 0
+    if tag == "M":
+        return d.dist_moments(G, c, p=4, gls=r["gls"], c0=r["c0"], **kw), None if bad else a[1:]
+    if tag == "L":
+        n = int(a[1])
+        return d.lin_cdf(G, np.array(a[2:2 + n]), a[0], c, gls=r["gls"], **kw), None if bad else a[2 + n:]
+    if tag == "C":
+        n = int(a[0])
+        return d.coef_cdf(np.array(a[1:1 + n]), G, c, c0=r["c0"], g0=r["gamma0"], start=r["start"], gls=r["gls"]), None if bad else a[1 + n:]
+    if tag in ("S", "Z"):
+        n = int(a[0])
+        f = d.msb_cdf if tag == "S" else d.mza_cdf
+        return f(G, np.array(a[1:1 + n]), c, gls=r["gls"], **kw), None if bad else a[1 + n:]
+    f = {"s": d.msb_quantile, "z": d.mza_quantile}[tag]
+    return f(G, a[0], c, gls=r["gls"], **kw), None if bad else a[1:]
+
+
+def start_dev(got, want, tag):
+    """The largest deviation in units of the tolerance's scale and whether it is within the tolerance of the tag."""
+    got = np.concatenate([np.atleast_1d(np.asarray(g, dtype=float)).ravel() for g in (got if isinstance(got, tuple) else (got,))])
+    want = np.asarray(want, dtype=float)
+    assert got.shape == want.shape, (got.shape, want.shape)
+    if not np.array_equal(np.isnan(got), np.isnan(want)):
+        return math.inf, False
+    k = ~np.isnan(want)
+    tol, rel = START_TOL[tag]
+    dev = np.abs(got[k] - want[k]) / (1 + np.abs(want[k]) if rel else 1.0)
+    dev = float(dev.max()) if dev.size else 0.0
+    return dev, dev <= tol

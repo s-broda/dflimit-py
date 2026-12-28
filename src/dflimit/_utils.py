@@ -105,7 +105,10 @@ def dfl_tol(tol):
 
 _RTEXT = (("method 5", 'method="inversion"'), ("method 6", 'method="engine"'), ("method 7", 'method="grid"'),
           ("with engine general", 'with engine="general"'), ("engine auto or classical", 'engine="auto" or "classical"'),
-          ("; verified recomputes", "; verified=True recomputes"))
+          ("; verified recomputes", "; verified=True recomputes"), ("without verified = 1", "without verified=True"),
+          ("give start = stationary (2)", 'give start="stationary"'),
+          ("start = fixed (gamma0 != 0) and start = stationary", 'start="fixed" (gamma0 != 0) and start="stationary"'),
+          ("start = :stationary", 'start="stationary"'))
 
 
 def py_text(m):

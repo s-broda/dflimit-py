@@ -1,16 +1,66 @@
 /* dfl_det_paper2.c: the statistics of the paper on general deterministic terms beyond the t-ratio (a port of
  * src/DFDet_paper2.jl of DFLimit.jl): the point-optimal statistic of Elliott, Rothenberg and Stock against cbar for any
  * design and the Gaussian power envelope (prep_pt, qgrid, ptF: one inversion of Gil-Pelaez of the quadratic form
- * Q = U + 1/2 + cbar^2 V), the LM statistic of Schmidt and Phillips with breaks (prep_lm: the law of -1/(2 sqrt V) by the
+ * Q = U + 1/2 + cbar^2 V; with the first observation weighted that of Elliott, 1999, whose envelope is the one under a
+ * stationary start, pt_weighted), the LM statistic of Schmidt and Phillips with breaks (prep_lm: the law of -1/(2 sqrt V) by the
  * single inversion of the transform of V), and the companions of the GLS-detrended t-ratio, MZ_alpha (the coefficient
  * statistic with GLS detrending) and MSB (sqrt V_g). */
 #include "dfl_det_int.h"
 
 /* ---------------------------------------------------------------------------------------------------------------- */
-/* prep_pt: Q = cbar^2 V_g + ell' A ell with A = C - cbar^2 B_g */
+#define PT_WEIGHT_MSG "the point-optimal statistic with the first observation weighted (weight_first) needs a constant in the span of the trend functions: without it the law at the unit root depends on the first observation"
+/* The point-optimal statistic with the first observation weighted by (1 - abar^2)^{1/2} (weight_first; Elliott 1999), the test
+ * that is most powerful against a stationary start, for a design with an intercept (pt_weighted of DFDet_paper2.jl).  With H,
+ * hx, Psi and delta as in det_gls_make, H_x = [H, hx], H_0 the matrix H_x at cbar = 0 and Psi_0 = int delta' delta'', the
+ * limit is cbar^2 int J^2 + ell_x' Q ell_x, ell_x = (ell, J(0)),
+ *     Q = -cbar (e_1 e_1' + e_0 e_0') - H_x' Psi^{-1} H_x + H_0' Psi_0^+ H_0,
+ * the constant having no derivative (hence the pseudo-inverse).  The prepared design has the matrix without the row and column
+ * of J(0), that of the zero start, and a zero denominator matrix; Q itself ((N + 1) x (N + 1)) into *Qout where not NULL */
+static int pt_weighted(const dfl_design *D, double cbar, det_prep **out, double **Qout, char *err, size_t errlen)
+{
+    if (!det_span_has_constant(D, 1e-9)) { snprintf(err, errlen, PT_WEIGHT_MSG "; the design has no intercept"); return 1; }
+    det_gls q;
+    if (det_gls_make(D, cbar, &q, err, errlen)) return 1;
+    int k = q.k, N0 = q.N, N = N0 + 1, iz = 1 + q.nj;
+    double *Hx = malloc((size_t) k * N * sizeof(double)), *H0 = malloc((size_t) k * N * sizeof(double)), *X = malloc((size_t) k * N * sizeof(double));
+    double *Psi0 = malloc((size_t) k * k * sizeof(double)), *V = malloc((size_t) k * k * sizeof(double)), *w = malloc(k * sizeof(double)), *Y = malloc((size_t) k * N * sizeof(double));
+    memcpy(Hx, q.H, (size_t) k * N0 * sizeof(double)); memcpy(Hx + (size_t) k * N0, q.hx, k * sizeof(double));
+    memcpy(H0, Hx, (size_t) k * N * sizeof(double)); memcpy(X, Hx, (size_t) k * N * sizeof(double));
+    for (int a = 0; a < k; a++) {
+        H0[a] += cbar * q.delta1[a]; H0[a + (size_t) (N - 1) * k] += cbar * q.delta0[a];
+        for (int l = 0; l < q.p; l++) H0[a + (size_t) (iz + l) * k] -= cbar * cbar * q.Phid[a + (size_t) l * k];
+    }
+    det_rsolve(k, q.Psi, N, X);
+    det_gram(D->np, D->deg, k, q.Cd1, D->br, D->loc, Psi0);
+    double mx = 1; for (int i = 0; i < k * k; i++) mx = dmax(mx, fabs(Psi0[i]));
+    det_symeig(k, Psi0, w, V);
+    for (int j = 0; j < N; j++) for (int i = 0; i < k; i++) {              /* Y = diag(w^+)^{1/2} V' H_0 (Psi_0 is positive semidefinite) */
+        double t = 0; for (int a = 0; a < k; a++) t += V[a + (size_t) i * k] * H0[a + (size_t) j * k];
+        Y[i + (size_t) j * k] = w[i] > 1e-9 * mx ? t / sqrt(w[i]) : 0.0;
+    }
+    double *Q = malloc((size_t) N * N * sizeof(double));
+    for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
+        double t = 0; for (int a = 0; a < k; a++) t += Y[a + (size_t) i * k] * Y[a + (size_t) j * k] - Hx[a + (size_t) i * k] * X[a + (size_t) j * k];
+        Q[i + (size_t) j * N] = t;
+    }
+    Q[0] -= cbar; Q[(size_t) N * N - 1] -= cbar;
+    for (int i = 0; i < N; i++) for (int j = i + 1; j < N; j++) { double m = (Q[i + (size_t) j * N] + Q[j + (size_t) i * N]) / 2; Q[i + (size_t) j * N] = Q[j + (size_t) i * N] = m; }
+    det_prep *P = det_prep_new(D); P->cbar = cbar; P->kind = 2;
+    P->K = k; P->p = q.p; P->nj = q.nj; P->N = N0; P->g = q.g; q.g = NULL; P->jl = q.jl; q.jl = NULL;
+    P->A = malloc((size_t) N0 * N0 * sizeof(double)); P->B = calloc((size_t) N0 * N0, sizeof(double)); P->b = calloc(N0, sizeof(double));
+    for (int j = 0; j < N0; j++) for (int i = 0; i < N0; i++) P->A[i + (size_t) j * N0] = Q[i + (size_t) j * N];
+    det_keep_eig(N0, P->A, &P->Dv, &P->L, &P->r, &P->rp, &P->rm);
+    P->key = det_design_key(D, cbar) ^ 0x5054ULL; P->refs = 1;
+    free(Hx); free(H0); free(X); free(Psi0); free(V); free(w); free(Y); det_gls_free(&q);
+    if (Qout) *Qout = Q; else free(Q);
+    *out = P;
+    return 0;
+}
+/* prep_pt: Q = cbar^2 V_g + ell' A ell with A = C - cbar^2 B_g (with D->first = 2: pt_weighted) */
 static int prep_pt(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
 {
     if (!(cbar < 0 && isfinite(cbar))) { snprintf(err, errlen, "the point-optimal statistic needs cbar < 0 (a finite number)"); return 1; }
+    if (D->first == 2) return pt_weighted(D, cbar, out, NULL, err, errlen);
     int np = D->np, d1 = D->deg + 1;
     det_prep *P = det_prep_new(D); P->cbar = cbar; P->kind = 2;
     double *Z; int k = det_gls_directions(D, &Z);
@@ -124,19 +174,17 @@ static double qedge(const det_model *Mo, double cbar, double c)
  * unit root d/h is 3.7 to 33 for the critical values of the envelope and above 3000 for its power; below PT_EDGE the
  * functions refuse (a larger N, which shrinks h, extends them) */
 #define PT_EDGE 3.3
-static int qgrid(const det_prep *P, double cbar, double c, int N, double umax, qgrid_t *G, char *err, size_t errlen)
+static int qgrid(const det_model *Mo, double cbar, double c, int N, double umax, qgrid_t *G, char *err, size_t errlen)
 {
     /* (c = +Inf did not return, and umax = +Inf gives an infinite step) */
     if (!isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); return 1; }
     if (!isfinite(umax)) { snprintf(err, errlen, "the point-optimal statistic: umax must be a positive finite number (NaN or <= 0: the default 4000)"); return 1; }
-    det_model Mo;
-    if (det_model_make(P, 0, 0.0, &Mo, err, errlen)) return 1;
-    double d = qedge(&Mo, cbar, c), hh = asinh(umax) / N;
-    if (d < 0) { det_model_free(&Mo); snprintf(err, errlen, "out of memory"); return 1; }
+    double d = qedge(Mo, cbar, c), hh = asinh(umax) / N;
+    if (d < 0) { snprintf(err, errlen, "out of memory"); return 1; }
     if (!(d / hh >= PT_EDGE)) {
         snprintf(err, errlen, "the point-optimal statistic at c = %g, cbar = %g: the transform of Q has a singularity at %.3g from the real line, which the grid of the inversion (step %.3g near the origin) does not resolve (far above the unit root); it needs N >= %.0f",
                  c, cbar, d, hh, ceil(PT_EDGE * asinh(umax) / d));
-        det_model_free(&Mo); return 1;
+        return 1;
     }
     G->N = N;
     G->u = malloc((N + 1) * sizeof(double)); G->w = malloc((N + 1) * sizeof(double)); G->lM = malloc((N + 1) * sizeof(cdouble));
@@ -144,7 +192,7 @@ static int qgrid(const det_prep *P, double cbar, double c, int N, double umax, q
     for (int k = 0; k <= N; k++) { double v = k * h; G->u[k] = sinh(v); G->w[k] = cosh(v) * h; }
     G->u[0] = 1e-7; G->w[0] /= 2;
     cdouble *L0 = malloc((N + 1) * sizeof(cdouble)), *LD = malloc((N + 1) * sizeof(cdouble));
-    qg_ctx g = {&Mo, c, cbar * cbar, G->u, L0, LD, {0, ""}};
+    qg_ctx g = {Mo, c, cbar * cbar, G->u, L0, LD, {0, ""}};
     dfl_parfor(N + 1, qg_body, &g);
     int rc = 0;
     if (det_failed(&g.st)) { snprintf(err, errlen, "%s", g.st.msg); rc = 1; }
@@ -155,7 +203,7 @@ static int qgrid(const det_prep *P, double cbar, double c, int N, double umax, q
             G->lM[k] = cadd(csub(L0[k], cscale(0.5, CPX(creal(LD[k]), ph))), CPX(0, G->u[k] / 2));
         }
     }
-    free(L0); free(LD); det_model_free(&Mo);
+    free(L0); free(LD);
     return rc;
 }
 static void qgrid_free(qgrid_t *G) { free(G->u); free(G->w); free(G->lM); }
@@ -218,13 +266,43 @@ static int kan_tol(const char *fn, double tol, double *out, char *err, size_t er
     if (!(tol > 0 && isfinite(tol))) { snprintf(err, errlen, "%s: tol must be a positive finite number (NaN or 0: the default %g)", fn, DFL_KAN_TOL); return 1; }
     *out = tol; return 0;
 }
-/* the transform of the point-optimal statistic at c for the single inversion (the checks of qgrid; pt_transform) */
-static det_cf *pt_transform(const det_prep *P, double c, det_model *Mo, char *err, size_t errlen)
+#define PT_START_MSG "the point-optimal statistic is implemented for the zero start only: it is a quadratic form of its own and not a function of the pair (U_g, V_g) of the GLS-detrended t-ratio, for which the stationary start is computed, and its transform has no term for a start; start = fixed (gamma0 != 0) and start = stationary are not supported (the test of Elliott, 1999, against a stationary start is that of weight_first(D))"
+/* the start of the point-optimal functions into *st: zero or, with the first observation weighted, stationary (c < 0); an
+ * error for another one (pt_start) */
+static int pt_start(const char *fn, const dfl_design *D, int start, double gamma0, double c, int *st, char *err, size_t errlen)
+{
+    *st = 0;
+    if (start < 0 || start > 2) { snprintf(err, errlen, "%s: start must be zero (0), fixed (1) or stationary (2)", fn); return 1; }
+    if (start == 0 || (start == 1 && gamma0 == 0)) return 0;
+    if (D->first != 2) { snprintf(err, errlen, "%s: " PT_START_MSG, fn); return 1; }
+    if (start == 1) { snprintf(err, errlen, "%s: the point-optimal statistic with the first observation weighted (weight_first) takes a zero or a stationary start, not a fixed start that is not zero", fn); return 1; }
+    if (c >= 0) { snprintf(err, errlen, "%s: the stationary start needs c < 0", fn); return 1; }
+    *st = 2;
+    return 0;
+}
+/* the prepared design of the statistic against cbar and its model with the start of pt_start (pt_model): the zero start, or
+ * with weight_first the stationary one, J(0) ~ N(0, -1/(2c)); free both (pt_model_free) */
+static int pt_model(const dfl_design *D, double cbar, int st, det_prep **P, det_model *Mo, char *err, size_t errlen)
+{
+    if (st != 2) {
+        if (prep_pt(D, cbar, P, err, errlen)) return 1;
+        if (det_model_make(*P, 0, 0.0, Mo, err, errlen)) { det_prep_free(*P); return 1; }
+        return 0;
+    }
+    if (!(cbar < 0 && isfinite(cbar))) { snprintf(err, errlen, "the point-optimal statistic needs cbar < 0 (a finite number)"); return 1; }
+    double *Q; if (pt_weighted(D, cbar, P, &Q, err, errlen)) return 1;
+    int N = (*P)->N + 1;
+    memset(Mo, 0, sizeof *Mo); Mo->P = *P;
+    det_model_stat(Mo, N, Q, calloc((size_t) N * N, sizeof(double)));
+    return 0;
+}
+static void pt_model_free(det_prep *P, det_model *Mo) { det_model_free(Mo); det_prep_free(P); }
+/* the transform of the point-optimal statistic at c for the single inversion (pt_transform) */
+static det_cf *pt_transform(const det_model *Mo, double c, char *err, size_t errlen)
 {
     if (!isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); return NULL; }
-    if (det_model_make(P, 0, 0.0, Mo, err, errlen)) return NULL;
     det_cf *F = det_cf_new(Mo, c, 0);
-    if (!F) { det_model_free(Mo); snprintf(err, errlen, "out of memory"); }
+    if (!F) snprintf(err, errlen, "out of memory");
     return F;
 }
 static void pt_warn(const char *fn, int n, const double *E, double tol)
@@ -233,117 +311,146 @@ static void pt_warn(const char *fn, int n, const double *E, double tol)
     for (int k = 0; k < n; k++) if (!(E[k] <= tol)) { bad++; mx = isnan(E[k]) || E[k] > mx ? E[k] : mx; }
     if (bad) det_warn("%s: the error estimate of the single inversion exceeds the tolerance %g at %d of %d points (largest %g); method %d gives the inversion on the fixed grid", fn, tol, bad, n, mx, DFL_METHOD_GRID);
 }
-int dfl_det_pt_x(int kind, const dfl_design *D, int n, const double *q, double cbar, double c, int method, int N, double umax, double tol, double *out, double *errest, char *err, size_t errlen)
+int dfl_det_pt_start(int kind, const dfl_design *D, int n, const double *q, double cbar, double c, int start, double gamma0, int method, int N, double umax, double tol, double *out, double *errest, char *err, size_t errlen)
 {
     det_warn_clear();
     if (kind != 1 && kind != 2) { snprintf(err, errlen, "kind must be 1 (density) or 2 (distribution function)"); return 1; }
+    const char *fn = kind == 2 ? "pt_cdf" : "pt_pdf";
+    int st; if (pt_start(fn, D, start, gamma0, c, &st, err, errlen)) return 1;
     int grid; if (pt_method(method, N, umax, c, &grid, err, errlen)) return 1;
     if (errest) for (int k = 0; k < n; k++) errest[k] = NAN;
+    double tl = NAN;
+    if (grid) gp_defaults(&N, &umax);
+    else if (kan_tol(fn, tol, &tl, err, errlen)) return 1;
+    if (!isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); return 1; }
+    det_prep *P; det_model Mo; if (pt_model(D, cbar, st, &P, &Mo, err, errlen)) return 1;
+    int rc;
     if (grid) {
-        gp_defaults(&N, &umax);
-        det_prep *P; if (prep_pt(D, cbar, &P, err, errlen)) return 1;
-        qgrid_t G; int rc = qgrid(P, cbar, c, N, umax, &G, err, errlen);
+        qgrid_t G; rc = qgrid(&Mo, cbar, c, N, umax, &G, err, errlen);
         if (!rc) {
             /* (non-finite q: 0 at -Inf, 1 (cdf) or 0 (density) at Inf, NaN at NaN; |q| beyond the range of the grid an error) */
             for (int k = 0; k < n && !rc; k++) { double F, f; rc = ptF(&G, q[k], &F, &f, err, errlen); out[k] = kind == 2 ? F : f; }
             qgrid_free(&G);
         }
-        det_prep_free(P);
+        pt_model_free(P, &Mo);
         return rc;
     }
-    double tl; if (kan_tol(kind == 2 ? "pt_cdf" : "pt_pdf", tol, &tl, err, errlen)) return 1;
-    if (!isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); return 1; }
-    det_prep *P; if (prep_pt(D, cbar, &P, err, errlen)) return 1;
-    det_model Mo; det_cf *F = pt_transform(P, c, &Mo, err, errlen);
-    if (!F) { det_prep_free(P); return 1; }
+    det_cf *F = pt_transform(&Mo, c, err, errlen);
+    if (!F) { pt_model_free(P, &Mo); return 1; }
     double *E = malloc((n + 1) * sizeof(double));
-    int rc = 0;
+    rc = 0;
     for (int k = 0; k < n && !rc; k++) {
         rc = kind == 2 ? det_pt_cdf1(F, cbar, q[k], tl, &out[k], &E[k]) : det_pt_pdf1(F, cbar, q[k], tl, &out[k], &E[k]);
         if (rc) snprintf(err, errlen, "the point-optimal statistic: the single inversion failed at q = %g", q[k]);
     }
-    if (!rc) { pt_warn(kind == 2 ? "pt_cdf" : "pt_pdf", n, E, tl); if (errest && n > 0) memcpy(errest, E, n * sizeof(double)); }
-    free(E); det_cf_free(F); det_model_free(&Mo); det_prep_free(P);
+    if (!rc) { pt_warn(fn, n, E, tl); if (errest && n > 0) memcpy(errest, E, n * sizeof(double)); }
+    free(E); det_cf_free(F); pt_model_free(P, &Mo);
     return rc;
+}
+int dfl_det_pt_x(int kind, const dfl_design *D, int n, const double *q, double cbar, double c, int method, int N, double umax, double tol, double *out, double *errest, char *err, size_t errlen)
+{
+    return dfl_det_pt_start(kind, D, n, q, cbar, c, DFL_START_ZERO, 0.0, method, N, umax, tol, out, errest, err, errlen);
 }
 int dfl_det_pt(int kind, const dfl_design *D, int n, const double *q, double cbar, double c, int N, double umax, double *out, char *err, size_t errlen)
 {
     return dfl_det_pt_x(kind, D, n, q, cbar, c, 0, N, umax, NAN, out, NULL, err, errlen);
 }
-int dfl_det_pt_quantile_x(const dfl_design *D, double p, double cbar, int method, int N, double umax, double tol, double *q, double *errest, char *err, size_t errlen)
+int dfl_det_pt_quantile_start(const dfl_design *D, double p, double cbar, int start, double gamma0, int method, int N, double umax, double tol, double *q, double *errest, char *err, size_t errlen)
 {
     det_warn_clear();
     if (!(p > 0 && p < 1)) { snprintf(err, errlen, "pt_quantile: p must lie in (0, 1)"); return 1; }
+    int st; if (pt_start("pt_quantile", D, start, gamma0, -1.0, &st, err, errlen)) return 1;    /* (at the unit root the law of the weighted statistic does not depend on the start) */
     int grid; if (pt_method(method, N, umax, 0.0, &grid, err, errlen)) return 1;
     if (errest) *errest = NAN;
-    det_prep *P; if (prep_pt(D, cbar, &P, err, errlen)) return 1;
+    det_prep *P; det_model Mo; if (pt_model(D, cbar, 0, &P, &Mo, err, errlen)) return 1;
     int rc;
     if (grid) {
         gp_defaults(&N, &umax);
-        qgrid_t G; rc = qgrid(P, cbar, 0.0, N, umax, &G, err, errlen);
+        qgrid_t G; rc = qgrid(&Mo, cbar, 0.0, N, umax, &G, err, errlen);
         if (!rc) { rc = ptquantile(&G, p, 6.0, q, err, errlen); qgrid_free(&G); }
     } else {
-        double tl, e; det_model Mo; det_cf *F = NULL;
-        rc = kan_tol("pt_quantile", tol, &tl, err, errlen) || !(F = pt_transform(P, 0.0, &Mo, err, errlen));
-        if (!rc) { rc = det_pt_quantile1(F, cbar, p, tl, q, &e, err, errlen); if (!rc && errest) *errest = e; det_cf_free(F); det_model_free(&Mo); }
+        double tl, e; det_cf *F = NULL;
+        rc = kan_tol("pt_quantile", tol, &tl, err, errlen) || !(F = pt_transform(&Mo, 0.0, err, errlen));
+        if (!rc) { rc = det_pt_quantile1(F, cbar, p, tl, q, &e, err, errlen); if (!rc && errest) *errest = e; det_cf_free(F); }
     }
-    det_prep_free(P);
+    pt_model_free(P, &Mo);
     return rc;
+}
+int dfl_det_pt_quantile_x(const dfl_design *D, double p, double cbar, int method, int N, double umax, double tol, double *q, double *errest, char *err, size_t errlen)
+{
+    return dfl_det_pt_quantile_start(D, p, cbar, DFL_START_ZERO, 0.0, method, N, umax, tol, q, errest, err, errlen);
 }
 int dfl_det_pt_quantile(const dfl_design *D, double p, double cbar, int N, double umax, double *q, char *err, size_t errlen)
 {
     return dfl_det_pt_quantile_x(D, p, cbar, 0, N, umax, NAN, q, NULL, err, errlen);
 }
-int dfl_det_pt_power_x(const dfl_design *D, double cbar, double c, double level, int method, int N, double umax, double tol, double *b, double *power, char *err, size_t errlen)
+int dfl_det_pt_power_start(const dfl_design *D, double cbar, double c, double level, int start, double gamma0, int method, int N, double umax, double tol, double *b, double *power, char *err, size_t errlen)
 {
     det_warn_clear();
     if (!(level > 0 && level < 1)) { snprintf(err, errlen, "pt_power: the level must lie in (0, 1)"); return 1; }
+    int st; if (pt_start("pt_power", D, start, gamma0, c, &st, err, errlen)) return 1;
     int grid; if (pt_method(method, N, umax, c, &grid, err, errlen)) return 1;
-    det_prep *P; if (prep_pt(D, cbar, &P, err, errlen)) return 1;
-    int rc;
+    double tl = NAN, e;
+    if (grid) gp_defaults(&N, &umax);
+    else if (kan_tol("pt_power", tol, &tl, err, errlen)) return 1;
+    if (!isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); return 1; }
+    /* the critical value from the law at the unit root with the zero start, the power from that at c with the start */
+    det_prep *P0, *Pc; det_model M0, Mc;
+    if (pt_model(D, cbar, 0, &P0, &M0, err, errlen)) return 1;
+    int own = st != 0, rc = own ? pt_model(D, cbar, st, &Pc, &Mc, err, errlen) : 0;
+    if (rc) { pt_model_free(P0, &M0); return 1; }
+    const det_model *Mp = own ? &Mc : &M0;
     if (grid) {
-        gp_defaults(&N, &umax);
-        qgrid_t G; rc = qgrid(P, cbar, 0.0, N, umax, &G, err, errlen);
+        qgrid_t G; rc = qgrid(&M0, cbar, 0.0, N, umax, &G, err, errlen);
         if (!rc) {
             rc = ptquantile(&G, level, 6.0, b, err, errlen); qgrid_free(&G);
-            if (!rc) rc = qgrid(P, cbar, c, N, umax, &G, err, errlen);
+            if (!rc) rc = qgrid(Mp, cbar, c, N, umax, &G, err, errlen);
             if (!rc) { double f; rc = ptF(&G, *b, power, &f, err, errlen); qgrid_free(&G); }
         }
     } else {
-        double tl, e; det_model M0, Mc; det_cf *F0 = NULL, *Fc = NULL;
-        rc = kan_tol("pt_power", tol, &tl, err, errlen);
-        if (!rc && !isfinite(c)) { snprintf(err, errlen, "the point-optimal statistic: c must be a finite real scalar"); rc = 1; }
-        if (!rc && !(F0 = pt_transform(P, 0.0, &M0, err, errlen))) rc = 1;
-        if (!rc) {
+        det_cf *F0 = pt_transform(&M0, 0.0, err, errlen), *Fc = NULL;
+        if (!F0) rc = 1;
+        else {
             rc = det_pt_quantile1(F0, cbar, level, tl, b, &e, err, errlen);
-            det_cf_free(F0); det_model_free(&M0);
-            if (!rc && !(Fc = pt_transform(P, c, &Mc, err, errlen))) rc = 1;
+            det_cf_free(F0);
+            if (!rc && !(Fc = pt_transform(Mp, c, err, errlen))) rc = 1;
             if (!rc) {
                 rc = det_pt_cdf1(Fc, cbar, *b, tl, power, &e);
                 if (rc) snprintf(err, errlen, "pt_power: the single inversion failed at c = %g", c);
-                det_cf_free(Fc); det_model_free(&Mc);
+                det_cf_free(Fc);
             }
         }
     }
-    det_prep_free(P);
+    if (own) pt_model_free(Pc, &Mc);
+    pt_model_free(P0, &M0);
     return rc;
+}
+int dfl_det_pt_power_x(const dfl_design *D, double cbar, double c, double level, int method, int N, double umax, double tol, double *b, double *power, char *err, size_t errlen)
+{
+    return dfl_det_pt_power_start(D, cbar, c, level, DFL_START_ZERO, 0.0, method, N, umax, tol, b, power, err, errlen);
 }
 int dfl_det_pt_power(const dfl_design *D, double cbar, double c, double level, int N, double umax, double *b, double *power, char *err, size_t errlen)
 {
     return dfl_det_pt_power_x(D, cbar, c, level, 0, N, umax, NAN, b, power, err, errlen);
 }
-int dfl_det_pt_envelope_x(const dfl_design *D, int n, const double *cs, double level, int method, int N, double umax, double tol, double *out, char *err, size_t errlen)
+int dfl_det_pt_envelope_start(const dfl_design *D, int n, const double *cs, double level, int start, double gamma0, int method, int N, double umax, double tol, double *out, char *err, size_t errlen)
 {
     det_warn_clear();
     if (!(level > 0 && level < 1)) { snprintf(err, errlen, "pt_envelope: the level must lie in (0, 1)"); return 1; }
+    if (D->first == 2 && start != DFL_START_STAT) { snprintf(err, errlen, "pt_envelope: with the first observation weighted (weight_first) the envelope is that under the stationary start: give start = stationary (2)"); return 1; }
+    int st; if (pt_start("pt_envelope", D, start, gamma0, -1.0, &st, err, errlen)) return 1;
     det_warn_hold(1);
     for (int k = 0; k < n; k++) {
         if (!(cs[k] < 0)) { out[k] = isnan(cs[k]) ? NAN : level; continue; }   /* (NaN at NaN, as the classical envelope) */
         if (cs[k] == -INFINITY) { out[k] = 1.0; continue; }                     /* (the limit) */
-        double b; if (dfl_det_pt_power_x(D, cs[k], cs[k], level, method, N, umax, tol, &b, &out[k], err, errlen)) { det_warn_hold(0); return 1; }
+        double b; if (dfl_det_pt_power_start(D, cs[k], cs[k], level, st, 0.0, method, N, umax, tol, &b, &out[k], err, errlen)) { det_warn_hold(0); return 1; }
     }
     det_warn_hold(0);
     return 0;
+}
+int dfl_det_pt_envelope_x(const dfl_design *D, int n, const double *cs, double level, int method, int N, double umax, double tol, double *out, char *err, size_t errlen)
+{
+    return dfl_det_pt_envelope_start(D, n, cs, level, DFL_START_ZERO, 0.0, method, N, umax, tol, out, err, errlen);
 }
 int dfl_det_pt_envelope(const dfl_design *D, int n, const double *cs, double level, int N, double umax, double *out, char *err, size_t errlen)
 {
@@ -355,7 +462,8 @@ int dfl_det_pt_envelope(const dfl_design *D, int n, const double *cs, double lev
 int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, size_t errlen)
 {
     int np = D->np, d1 = D->deg + 1;
-    double *Z; int k = det_gls_directions(D, &Z);
+    dfl_design Dz = *D; Dz.first = 0;                 /* (the LM regression has one form: d(0)' b = 0 with weight_first too) */
+    double *Z; int k = det_gls_directions(&Dz, &Z);
     if (k == 0) { free(Z); snprintf(err, errlen, "prep_lm: no trend function that vanishes at the origin and does not jump"); return 1; }
     det_prep *P = det_prep_new(D); P->kind = 3;
     double *Cd = malloc((size_t) np * d1 * k * sizeof(double)), *Cd1 = malloc((size_t) np * d1 * k * sizeof(double)), *Cd2 = malloc((size_t) np * d1 * k * sizeof(double));
@@ -559,25 +667,34 @@ int dfl_det_mza_quantile(const dfl_design *D, double p, double c, double gls, do
     o.gls = isnan(gls) ? -13.5 : gls;
     return dfl_det_coef_quantile(D, 1, &p, c, isnan(y0) ? -20.0 : y0, tol, &o, q, err, errlen);
 }
-int dfl_det_msb_cdf(const dfl_design *D, int n, const double *x, double c, double gls, double *out, char *err, size_t errlen)
+static int msb_start(const char *fn, int start, double gamma0, double c, char *err, size_t errlen)
+{
+    if (start < 0 || start > 2) { snprintf(err, errlen, "%s: start must be zero (0), fixed (1) or stationary (2)", fn); return 1; }
+    if (!isfinite(gamma0)) { snprintf(err, errlen, "%s: gamma0 must be a finite real scalar", fn); return 1; }
+    if (start == 2 && c >= 0) { snprintf(err, errlen, "%s: the stationary start needs c < 0", fn); return 1; }
+    return 0;
+}
+int dfl_det_msb_cdf_start(const dfl_design *D, int n, const double *x, double c, double gls, int start, double gamma0, double *out, char *err, size_t errlen)
 {
     det_warn_clear();
     if (!isfinite(c)) { snprintf(err, errlen, "c must be a finite real scalar"); return 1; }
+    if (msb_start("msb_cdf", start, gamma0, c, err, errlen)) return 1;
     double cb = isnan(gls) ? -13.5 : gls;
-    det_path *CP = det_v_path(D, cb, 0, 0.0, c, NAN, 1.0, err, errlen);
+    det_path *CP = det_v_path(D, cb, start, gamma0, c, NAN, 1.0, err, errlen);
     if (!CP) return 1;
     /* (NaN at NaN, not passed on to the sum; 0 at x <= 0 and at -Inf, 1 at Inf) */
     for (int k = 0; k < n; k++) out[k] = isnan(x[k]) ? NAN : x[k] <= 0 ? 0.0 : isinf(x[k]) ? 1.0 : 1 - det_vsum(CP, x[k] * x[k], 1);
     det_path_release(CP);
     return 0;
 }
-int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, double *q, char *err, size_t errlen)
+int dfl_det_msb_quantile_start(const dfl_design *D, double p, double c, double gls, int start, double gamma0, double *q, char *err, size_t errlen)
 {
     det_warn_clear();
     if (!(p > 0 && p < 1)) { snprintf(err, errlen, "msb_quantile: p must lie in (0, 1)"); return 1; }
     if (!isfinite(c)) { snprintf(err, errlen, "c must be a finite real scalar"); return 1; }
+    if (msb_start("msb_quantile", start, gamma0, c, err, errlen)) return 1;
     double cb = isnan(gls) ? -13.5 : gls;
-    det_path *CP = det_v_path(D, cb, 0, 0.0, c, NAN, 1.0, err, errlen);
+    det_path *CP = det_v_path(D, cb, start, gamma0, c, NAN, 1.0, err, errlen);
     if (!CP) return 1;
     double lo = 1e-4, hi = 1.0;
     while (1 - det_vsum(CP, hi, 1) < p) hi *= 2;
@@ -585,4 +702,12 @@ int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, do
     *q = sqrt((lo + hi) / 2);
     det_path_release(CP);
     return 0;
+}
+int dfl_det_msb_cdf(const dfl_design *D, int n, const double *x, double c, double gls, double *out, char *err, size_t errlen)
+{
+    return dfl_det_msb_cdf_start(D, n, x, c, gls, DFL_START_ZERO, 0.0, out, err, errlen);
+}
+int dfl_det_msb_quantile(const dfl_design *D, double p, double c, double gls, double *q, char *err, size_t errlen)
+{
+    return dfl_det_msb_quantile_start(D, p, c, gls, DFL_START_ZERO, 0.0, q, err, errlen);
 }

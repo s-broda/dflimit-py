@@ -8,7 +8,7 @@ import numpy as np
 
 from . import _engine
 from ._route import (AUTO, CLASSICAL, DESIGN_DOC, ENGINE_DOC, F_ICDF, brittle, classical_ok, engine_of, removed_args,
-                     route_tuple, route_x, spec_of, warn_lines)
+                     route, route_tuple, route_x, spec_of, warn_lines)
 from ._ext import ext_active, ext_args
 from ._utils import (Result, cint, dfl_case, dfl_flag, dfl_imethod, dfl_method, dfl_num, dfl_posint, dfl_real, dfl_shape,
                      dfl_tol, f64, fill_doc, warn)
@@ -75,7 +75,7 @@ The computation runs on the engine's worker threads; see `ltratio_threads`."""
 PARAMS_DOC = """\
 cas : str or Design
     The case, one of ``"DK"``, ``"DU"``, ``"DT"``, ``"SK"``, ``"SU"``, ``"ST"``, ``"DG"`` (see Notes), or a design of
-    the general engine (`trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`).
+    the general engine (`trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, `weight_first`).
 c : float, default 0
     The local-to-unity parameter c, phi = 1 + c/n.
 c0 : float, default 0
@@ -103,7 +103,7 @@ vol : VolPath, optional
     Volatility and persistence regimes (`volpath`; ``c`` may then be a sequence of one value per regime), computed by
     the general engine for the case or the design with its start and detrending (cases SK, SU, ST: the stationary
     start of the first regime, which needs c < 0 on it; case DG and ``gls``: GLS detrending; a fixed start ``g0 != 0``
-    is refused with more than one regime; ``engine="classical"`` refuses ``vol``; ``method`` "auto" or "paths"): see
+    with more than one regime by the formula along parabolas alone, `ltratio_cdf`; ``engine="classical"`` refuses ``vol``; ``method`` "auto" or "paths"): see
     `dist_cdf`.
 rho : float, default 1
     A normal component (1: none), the limit rho tau + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio (`cadf_c0`)
@@ -138,7 +138,11 @@ the case (a fixed start outside the region in which they are checked, for instan
 the formula leaves its table unresolved (a few fixed starts with a large \\|c g0\\|), or where with a fixed start the
 coefficients stored at a node of its grid do not reproduce the transform there (a check made when the law is set up),
 the value is taken from the old engines by a fixed rule (the classical engine for a classical case, the general
-engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason.
+engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason. A fixed start
+under regimes, or with ``gls`` and trend functions that do not vanish at the origin, is not handed on: the value is NaN,
+with a ``RuntimeWarning``. With ``gls`` and such trend functions a fixed start is taken up to \\|c g0\\| (int
+delta_0^2)^{1/2} = 200, 50 with ``c0 != 0`` (delta_0 the continuous function of their span that is one at the origin, 1
+with an intercept), a ``ValueError`` beyond.
 
 With a numerator of rank one (case DK, a design without deterministic terms, GLS detrending) and ``c0 > 0`` the density
 is infinite at x* = -2 sqrt(lam c0), lam = 1/2 (or (1 + g0^2)/2 with a fixed start), and ``inf`` is returned there.
@@ -149,7 +153,7 @@ design."""
 PAR_PARAMS_DOC = """\
 cas : str or Design
     The case, one of ``"DK"``, ``"DU"``, ``"DT"``, ``"SK"``, ``"SU"``, ``"ST"``, ``"DG"`` (see Notes), or a design
-    (`trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`).
+    (`trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, `weight_first`).
 c : float, default 0
     The local-to-unity parameter c, phi = 1 + c/n; at most 12, and at most 4 with a fixed start (``g0 != 0``).
 c0 : float, default 0
@@ -164,8 +168,8 @@ PAR_EXT_DOC = """\
 vol : VolPath, optional
     Volatility and persistence regimes (`volpath`; ``c`` may then be a sequence of one value per regime, each at most
     0), for the case or the design with its start and detrending (cases SK, SU, ST: the stationary start of the first
-    regime, which needs c < 0 on it; case DG and ``gls``: GLS detrending; a fixed start ``g0 != 0`` is refused with more
-    than one regime): see `dist_cdf`.
+    regime, which needs c < 0 on it; case DG and ``gls``: GLS detrending; a fixed start ``g0 != 0`` without
+    ``verified=True``): see `dist_cdf`.
 rho : float, default 1
     A normal component (1: none), the limit rho tau + sqrt(1 - rho^2) Z of the covariate-augmented t-ratio (`cadf_c0`)
     and of the predictive regression (`predictive_c0`), through the old general engine's functions, whose keyword
@@ -321,7 +325,7 @@ def _par_dist(kind, fn, x, cas, c, c0, g0, verified, start, gls, vol, rho, kw):
     S = spec_of(cas, g0, start, gls)
     cx, rx, vb = ext_args(vol, 1.0, c, fn)
     a = dfl_real(x, "x")
-    out, wd, wc = _engine.route(R_CDF if kind == 2 else R_PDF, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), AUTO, 0,
+    out, wd, wc = route(R_CDF if kind == 2 else R_PDF, S, a.tobytes(), cx, dfl_num(c0, "c0"), AUTO, 0,
                                 dfl_flag(verified, "verified"), 0.0, 1.0, vb)
     warn_lines(wc, wd)
     return dfl_shape(f64(out), a)
@@ -406,7 +410,7 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, 
         opts = (c0, S.start, S.g0, S.gls, 1, 0, 0) + ((1.0, vb) if vb is not None else ())
         q = _call(DET_Q, S.design, a.ravel(), cx, opts, math.nan, tl).copy()
     else:
-        q, wd, wc = _engine.route(R_ICDF, route_tuple(S), a.tobytes(), cx, c0, AUTO, 0, 0, tl, 1.0, vb)
+        q, wd, wc = route(R_ICDF, S, a.tobytes(), cx, c0, AUTO, 0, 0, tl, 1.0, vb)
         warn_lines(wc, wd)
         q = f64(q)
     q = dfl_shape(q, a)
@@ -439,7 +443,7 @@ def _dist_old(kind, x, cas, c, c0, g0, method, verified=False, engine="auto", st
     if ext_active(rx, vb):
         # (the extensions of the limit: the general engine for the case or the design, through the router)
         a = dfl_real(x, "x")
-        out, wd, wc = _engine.route(R_CDF_OLD if kind == 2 else R_PDF_OLD, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e,
+        out, wd, wc = route(R_CDF_OLD if kind == 2 else R_PDF_OLD, S, a.tobytes(), cx, dfl_num(c0, "c0"), e,
                                     ext_method(method), dfl_flag(verified, "verified"), 0.0, rx, vb)
         warn_lines(wc, wd)
         return dfl_shape(f64(out), a)
@@ -449,7 +453,7 @@ def _dist_old(kind, x, cas, c, c0, g0, method, verified=False, engine="auto", st
         return _dist_classical(kind, x, S.case, c, c0, S.g0, me, ve)
     a = dfl_real(x, "x")
     c, c0 = dfl_num(c, "c"), dfl_num(c0, "c0")
-    out, wd, wc = _engine.route(R_CDF_OLD if kind == 2 else R_PDF_OLD, route_tuple(S), a.tobytes(), c, c0, e, me, ve, 0.0)
+    out, wd, wc = route(R_CDF_OLD if kind == 2 else R_PDF_OLD, S, a.tobytes(), c, c0, e, me, ve, 0.0)
     v = f64(out)
     warn_lines(brittle(kind, S, c, c0, a, v) if e == AUTO else "", wc, wd)
     return dfl_shape(v, a)
@@ -483,7 +487,7 @@ def _ltratio_icdf_old(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=Fa
         a = dfl_real(p, "p")
         if not np.all((a > 0) & (a < 1)):
             raise ValueError("p must lie in (0, 1)")
-        q, wd, wc = _engine.route(R_ICDF_OLD, route_tuple(S), a.tobytes(), cx, dfl_num(c0, "c0"), e, ext_method(method), 0,
+        q, wd, wc = route(R_ICDF_OLD, S, a.tobytes(), cx, dfl_num(c0, "c0"), e, ext_method(method), 0,
                                   dfl_num(tol, "tol"), rx, vb)
         warn_lines(wc, wd)
         q = dfl_shape(f64(q), a)
@@ -499,7 +503,7 @@ def _ltratio_icdf_old(p, cas, c=0, c0=0, g0=0, method="auto", tol=1e-10, info=Fa
                          "engine has none")
     a = dfl_real(p, "p")
     c, c0, tol = dfl_num(c, "c"), dfl_num(c0, "c0"), dfl_num(tol, "tol")
-    q, wd, wc = _engine.route(R_ICDF_OLD, route_tuple(S), a.tobytes(), c, c0, e, me, 0, tol)
+    q, wd, wc = route(R_ICDF_OLD, S, a.tobytes(), c, c0, e, me, 0, tol)
     qv = f64(q)
     # (the brittle regime of the classical search, where the rule takes it)
     warn_lines(brittle(2, S, c, c0, [0.0], f=F_ICDF) if e == AUTO else "", wc, wd)

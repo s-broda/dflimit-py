@@ -242,7 +242,8 @@ static int line_refusal(const dfl_design *D, double c, const dfl_det_opts *o, ch
     dfl_design_value(D, 0.0, v0); dfl_design_value(D, 0.5, v5);
     for (int i = 0; i < D->K; i++) { m0 = dmax(m0, fabs(v0[i])); m5 = dmax(m5, fabs(v5[i])); }
     int vanish = m0 <= 1e-12 * m5;
-    if (D->first) {
+    if (D->first == 1) {
+        if (o->start == DFL_START_STAT) { snprintf(why, len, "the statistic that detrends first is covered with a zero start only"); return 1; }
         if (jumps || vanish) {
             snprintf(why, len, "the statistic that detrends first is covered for continuous trends that do not vanish at the origin only (the design has %s)",
                      jumps ? "a jump" : "d(0) = 0, a numerator of rank one for which the papers do not state the line integral");

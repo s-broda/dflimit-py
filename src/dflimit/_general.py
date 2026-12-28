@@ -17,7 +17,7 @@ import numpy as np
 from . import _engine
 from ._design import Design
 from ._ext import RHO_DOC, VOL_DOC, ext_active, ext_args
-from ._route import engine_of, gls_value, removed_args, route_tuple, route_x, spec_of, start_code, warn_lines
+from ._route import design_text, engine_of, gls_value, removed_args, route_tuple, route_x, spec_of, start_code, warn_lines
 from ._utils import Result, dfl_flag, dfl_imethod, dfl_num, dfl_posint, dfl_real, dfl_shape, engine_call, f64, fill_doc
 
 # the operations of _engine.det (det_run in _engine.c)
@@ -39,8 +39,16 @@ start : {None, "zero", "fixed", "stationary"}, optional
 gamma0 : float, default 0
     The fixed start.
 gls : float, optional
-    GLS detrending at cbar = ``gls`` < 0 (the data quasi-differenced at 1 + gls/n; zero start); default least
-    squares."""
+    GLS detrending at cbar = ``gls`` < 0 (the data quasi-differenced at 1 + gls/n); default least squares. With a start
+    that is not zero there are two cases (the proposition on GLS detrending of the lead paper): if the span of the trend
+    functions contains a continuous function delta_0 that is one at the origin (an intercept is the main instance), the
+    limit is that of the zero start at the path J - J(0) delta_0, and with an intercept critical values, those at c = 0,
+    do not change; for trend functions that vanish at the origin the start remains in the limit. A design with a level
+    that is present only before a break is refused with ``gls`` and a start that is not zero (that limit is not derived).
+    With a fixed start and trend functions that do not vanish at the origin \\|c gamma0\\| (int delta_0^2)^{1/2} (\\|c
+    gamma0\\| for an intercept) may be at most 200, and 50 with ``c0 != 0``, and the t-ratio's functions return NaN with a
+    ``RuntimeWarning`` where a guard of the formula trips. `weight_first` weights the first observation of the GLS
+    regression as under a stationary start (Elliott, 1999)."""
 
 VERIFIED_DOC = """\
 verified : bool, default False
@@ -58,7 +66,7 @@ of the outer contour, and the engine refuses with a ``ValueError``."""
 
 def _design(D):
     if not isinstance(D, Design):
-        raise TypeError("D must be a Design (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first)")
+        raise TypeError("D must be a Design (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first, weight_first)")
     return D._tuple()
 
 
@@ -144,7 +152,7 @@ PAR_VERIFIED_DOC = """verified : bool, default False
         False: the formula's values; True: also a second evaluation by the old checked engines (the classical engine for
         a classical case, the general engine's checked inversion on paths with the rule ``rule`` otherwise), with a
         ``RuntimeWarning`` and NaN where the two differ by more than 1e-9 (the density relative to max(1, f)); a ``ValueError``
-        where the old engines refuse the case."""
+        where the old engines refuse the case, a fixed start under regimes among them."""
 
 PAR_RULE_DOC = """rule : {"auto", "present", "thin", "inner", "outer", "fine", "finestep"}, default "auto"
         With ``verified=True`` only (a ``ValueError`` otherwise): the rule of the old general engine's checked
@@ -164,12 +172,6 @@ PAR_NOTES_DOC = """The distribution function, density and quantiles are computed
 _NOOPTS = (0.0, 0, 0.0, math.nan, 0)
 
 
-def _dname(m, D):
-    """The name of the design in the engine's messages that refer to it (the engine has no names: "the design does not
-    contain it" of the LM statistic's refusal becomes "the design <name> does not contain it", as in DFLimit.jl)."""
-    return m.replace("; the design does not contain it", f"; the design {D.name} does not contain it")
-
-
 def _call(op, D, a, c, opts, *par):
     """The engine's values at the flat points a (one call)."""
     Dt = _design(D)
@@ -177,7 +179,7 @@ def _call(op, D, a, c, opts, *par):
         out, w = _engine.det(op, Dt, np.ascontiguousarray(a, dtype=np.float64).tobytes(), dfl_num(c, "c"), opts,
                              *[float(p) for p in par])
     except ValueError as e:
-        raise ValueError(_dname(str(e), D)) from None
+        raise ValueError(design_text(str(e), D)) from None
     warn_lines(w)
     return f64(out)
 
@@ -246,6 +248,10 @@ def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     >>> from dflimit import dist_cdf, perron
     >>> dist_cdf(perron("C", [0.3, 0.7]), [-5, -4, -3], -5)
     array([0.030755..., 0.292180..., 0.790536...])
+    >>> from dflimit import dist_quantile, trend
+    >>> q = dist_quantile(trend(0), 0.05, gls=-7)             # DF-GLS with an intercept: the 5% point, and its power at
+    >>> dist_cdf(trend(0), q, -10, gls=-7, start="stationary")     # c = -10 when the start is drawn from the stationary law
+    0.43011...
     """
     method, _ = removed_args("dist_cdf", rho, kw, engine=False)
     if float(rho) != 1:
@@ -416,7 +422,11 @@ def dist_moments(D, c=0, *, p=4, c0=0, start=None, gamma0=0, gls=None, info=Fals
     array([-2.181355..., 5.320675...])
     """
     pm = dfl_posint(p, "p")
-    m, e, w = _engine.det_moments(_design(D), dfl_num(c, "c"), pm, _opts(c0, start, gamma0, gls))
+    Dt, cv, o = _design(D), dfl_num(c, "c"), _opts(c0, start, gamma0, gls)
+    try:
+        m, e, w = _engine.det_moments(Dt, cv, pm, o)
+    except ValueError as ex:
+        raise ValueError(design_text(str(ex), D)) from None
     warn_lines(w)
     r = Result(m=f64(m).copy(), err=f64(e).copy())
     return r if info else r["m"]
@@ -923,6 +933,14 @@ method : {"auto", "inversion", "grid"}, default "auto"
 tol : float, default 1e-12
     The absolute tolerance of the single inversion."""
 
+PT_START_DOC = """\
+start : {None, "zero", "fixed", "stationary"}, optional
+    The start of the law under ``c``. For the statistic of Elliott, Rothenberg and Stock the zero start only. With
+    `weight_first` also ``"stationary"`` (J(0) ~ N(0, -1/(2c)), c < 0); at the unit root the law does not depend on the
+    start. A fixed start that is not zero is refused.
+gamma0 : float, default 0
+    The fixed start of the other functions, here refused unless it is zero."""
+
 _PTMETHODS = {"auto": 0, "inversion": 5, "grid": 7}
 
 
@@ -944,8 +962,12 @@ def _ptx(op, D, x, c, opts, method, N, umax, tol, *par, name="x"):
     Nv = 0 if N is None else dfl_posint(N, "N")
     uv = 0.0 if umax is None else dfl_num(umax, "umax")
     tv = math.nan if tol is None else dfl_num(tol, "tol")
-    out, eo, w = engine_call(_engine.det_x, op, _design(D), np.ascontiguousarray(a.ravel(), dtype=np.float64).tobytes(),
-                             dfl_num(c, "c"), opts, _ptmethod(method), Nv, uv, tv, *[float(p) for p in par])
+    Dt, cv, me = _design(D), dfl_num(c, "c"), _ptmethod(method)
+    try:
+        out, eo, w = _engine.det_x(op, Dt, np.ascontiguousarray(a.ravel(), dtype=np.float64).tobytes(), cv, opts, me, Nv, uv, tv,
+                                   *[float(p) for p in par])
+    except ValueError as e:
+        raise ValueError(design_text(str(e), D)) from None
     warn_lines(w)
     out, eo = f64(out).copy(), f64(eo).copy()
     if op == DET_PT_POW:
@@ -957,14 +979,19 @@ def _err(r, err):
     return r if err else r[0]
 
 
-@fill_doc(gp=GP_DOC)
-def pt_cdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=False):
+@fill_doc(gp=GP_DOC, start=PT_START_DOC)
+def pt_cdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=False, start=None, gamma0=0):
     """Limiting distribution of the point-optimal statistic of Elliott, Rothenberg and Stock for a design.
 
     P(P_T <= q), P_T = {S(abar) - abar S(1)}/s^2 the point-optimal statistic against cbar (abar = 1 + cbar/n, S(a)
     the sum of squared residuals of the data quasi-differenced at a on the trend functions transformed in the same
     way), under phi = 1 + c/n, zero start, by one inversion of the characteristic function of its limit, a quadratic
     form. The test rejects for small values.
+
+    ``weight_first(D)`` in place of ``D`` is the point-optimal statistic of Elliott (1999), whose GLS regression weights
+    the first observation by (1 - abar^2)^{1/2}, for every design with an intercept (without one it is refused: the law at
+    the unit root would depend on the first observation): ``start="stationary"`` (c < 0) is then the start J(0) ~ N(0,
+    -1/(2c)), and at the unit root the law does not depend on the start.
 
     By default (``method="auto"``, up to c = 4) the inversion is the single inversion of Yong Bao and Raymond Kan,
     "Exact Finite-Sample Distribution and Moments of the Least Squares Estimator in First-Order Autoregressions: O(1)
@@ -993,6 +1020,7 @@ def pt_cdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=
     {gp}
     err : bool, default False
         If true, return the tuple (values, error estimates; ``nan`` on the fixed grid).
+    {start}
 
     Returns
     -------
@@ -1009,11 +1037,11 @@ def pt_cdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=
     >>> pt_cdf(trend(1), [4.0, 7.0], -13.5)      # the trend case at cbar = -13.5
     array([0.009748..., 0.100187...])
     """
-    return _err(_ptx(DET_PT_CDF, D, q, c, _NOOPTS, method, N, umax, tol, dfl_num(cbar, "cbar"), name="q"), err)
+    return _err(_ptx(DET_PT_CDF, D, q, c, _opts(0.0, start, gamma0), method, N, umax, tol, dfl_num(cbar, "cbar"), name="q"), err)
 
 
-@fill_doc(gp=GP_DOC)
-def pt_pdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=False):
+@fill_doc(gp=GP_DOC, start=PT_START_DOC)
+def pt_pdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=False, start=None, gamma0=0):
     """Limiting density of the point-optimal statistic for a design (arguments as `pt_cdf`).
 
     Parameters
@@ -1029,6 +1057,7 @@ def pt_pdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=
     {gp}
     err : bool, default False
         If true, return the tuple (values, error estimates; ``nan`` on the fixed grid).
+    {start}
 
     Returns
     -------
@@ -1041,14 +1070,15 @@ def pt_pdf(D, q, cbar, c=0, *, N=None, umax=None, method="auto", tol=1e-12, err=
     >>> pt_pdf(trend(1), 7.0, -13.5)
     0.0...
     """
-    return _err(_ptx(DET_PT_PDF, D, q, c, _NOOPTS, method, N, umax, tol, dfl_num(cbar, "cbar"), name="q"), err)
+    return _err(_ptx(DET_PT_PDF, D, q, c, _opts(0.0, start, gamma0), method, N, umax, tol, dfl_num(cbar, "cbar"), name="q"), err)
 
 
-@fill_doc(gp=GP_DOC)
-def pt_quantile(D, p, cbar, *, N=None, umax=None, method="auto", tol=1e-12):
+@fill_doc(gp=GP_DOC, start=PT_START_DOC)
+def pt_quantile(D, p, cbar, *, N=None, umax=None, method="auto", tol=1e-12, start=None, gamma0=0):
     """Quantiles at c = 0 of the limit of the point-optimal statistic against cbar: the critical values.
 
     By default regula falsi on the single inversion of Bao and Kan (see `pt_cdf`); with the fixed grid Newton's method.
+    With `weight_first` the critical values of the test of Elliott (1999), which do not depend on the start.
 
     Parameters
     ----------
@@ -1059,6 +1089,7 @@ def pt_quantile(D, p, cbar, *, N=None, umax=None, method="auto", tol=1e-12):
     cbar : float
         The alternative of the test, cbar < 0.
     {gp}
+    {start}
 
     Returns
     -------
@@ -1071,12 +1102,14 @@ def pt_quantile(D, p, cbar, *, N=None, umax=None, method="auto", tol=1e-12):
     >>> pt_quantile(trend(1), 0.05, -13.5)    # (5.62 in the simulated table of Elliott, Rothenberg and Stock, 1996)
     5.704481...
     """
-    return _ptx(DET_PT_Q, D, p, 0.0, _NOOPTS, method, N, umax, tol, dfl_num(cbar, "cbar"), name="p")[0]
+    return _ptx(DET_PT_Q, D, p, 0.0, _opts(0.0, start, gamma0), method, N, umax, tol, dfl_num(cbar, "cbar"), name="p")[0]
 
 
-@fill_doc(gp=GP_DOC)
-def pt_power(D, cbar, c, *, level=0.05, N=None, umax=None, method="auto", tol=1e-12):
+@fill_doc(gp=GP_DOC, start=PT_START_DOC)
+def pt_power(D, cbar, c, *, level=0.05, N=None, umax=None, method="auto", tol=1e-12, start=None, gamma0=0):
     """The critical value of the level-``level`` point-optimal test against cbar and its limiting power at c.
+
+    With `weight_first` the start of the power may be ``"stationary"`` (the test of Elliott, 1999).
 
     Parameters
     ----------
@@ -1089,6 +1122,7 @@ def pt_power(D, cbar, c, *, level=0.05, N=None, umax=None, method="auto", tol=1e
     level : float, default 0.05
         The level.
     {gp}
+    {start}
 
     Returns
     -------
@@ -1101,19 +1135,27 @@ def pt_power(D, cbar, c, *, level=0.05, N=None, umax=None, method="auto", tol=1e
     >>> b, power = pt_power(perron("A", 0.4), -10.0, -10.0)
     >>> round(power, 4)
     0.3101
+    >>> from dflimit import trend, weight_first
+    >>> b, power = pt_power(weight_first(trend(0)), -10.0, -15.0, start="stationary")
+    >>> round(b, 4), round(power, 4)
+    (4.6452, 0.8263)
     """
-    out, _ = _ptx(DET_PT_POW, D, np.empty(1), dfl_num(c, "c"), _NOOPTS, method, N, umax, tol, dfl_num(cbar, "cbar"),
-                  dfl_num(level, "level"))
+    out, _ = _ptx(DET_PT_POW, D, np.empty(1), dfl_num(c, "c"), _opts(0.0, start, gamma0), method, N, umax, tol,
+                  dfl_num(cbar, "cbar"), dfl_num(level, "level"))
     return float(out[0]), float(out[1])
 
 
-@fill_doc(gp=GP_DOC)
-def pt_envelope(D, cs, *, level=0.05, N=None, umax=None, method="auto", tol=1e-12):
+@fill_doc(gp=GP_DOC, start=PT_START_DOC)
+def pt_envelope(D, cs, *, level=0.05, N=None, umax=None, method="auto", tol=1e-12, start=None, gamma0=0):
     """The Gaussian power envelope for a design: the power at c of the point-optimal test against cbar = c.
 
     ``level`` for c >= 0. For no deterministic terms, an intercept and a linear trend it is `power_envelope` (to
     1e-8); `power_envelope` with any other design is this function. By default by the single inversion of Bao and Kan
     up to c = 4 (see `pt_cdf`).
+
+    ``pt_envelope(weight_first(D), cs, start="stationary")`` is the envelope under a stationary start (Elliott, 1999), for
+    every design with an intercept; with `weight_first` that start has to be named, since under another one the test is
+    not the most powerful.
 
     Parameters
     ----------
@@ -1124,6 +1166,7 @@ def pt_envelope(D, cs, *, level=0.05, N=None, umax=None, method="auto", tol=1e-1
     level : float, default 0.05
         The level.
     {gp}
+    {start}
 
     Returns
     -------
@@ -1139,8 +1182,11 @@ def pt_envelope(D, cs, *, level=0.05, N=None, umax=None, method="auto", tol=1e-1
     >>> from dflimit import pt_envelope, perron
     >>> pt_envelope(perron("C", 0.3), [-5.0, -10.0, 1.0])
     array([0.081798..., 0.178810..., 0.05    ...])
+    >>> from dflimit import trend, weight_first
+    >>> pt_envelope(weight_first(trend(0)), [-5.0, -10.0], start="stationary")     # under a stationary start
+    array([0.19626..., 0.51465...])
     """
-    return _ptx(DET_PT_ENV, D, cs, 0.0, _NOOPTS, method, N, umax, tol, dfl_num(level, "level"), name="cs")[0]
+    return _ptx(DET_PT_ENV, D, cs, 0.0, _opts(0.0, start, gamma0), method, N, umax, tol, dfl_num(level, "level"), name="cs")[0]
 
 
 def lm_cdf(D, x, c=0):
@@ -1239,7 +1285,7 @@ def lm_power(D, cs, *, level=0.05):
     return float(out[0]), dfl_shape(out[1:].copy(), a)
 
 
-def mza_cdf(D, y, c=0, *, gls=-13.5, c0=0, verified=False):
+def mza_cdf(D, y, c=0, *, gls=-13.5, c0=0, verified=False, start=None, gamma0=0):
     """Limiting distribution of MZ_alpha of Ng and Perron with the data GLS-detrended at cbar = ``gls``.
 
     Its limit is that of the coefficient statistic of the GLS-detrended regression, (U - c0 V)/V.
@@ -1258,6 +1304,8 @@ def mza_cdf(D, y, c=0, *, gls=-13.5, c0=0, verified=False):
         The local null value.
     verified : bool, default False
         One evaluation (False) or the checked computation (True).
+    start, gamma0
+        As in `dist_cdf`.
 
     Returns
     -------
@@ -1274,10 +1322,10 @@ def mza_cdf(D, y, c=0, *, gls=-13.5, c0=0, verified=False):
     >>> mza_cdf(trend(1), -16.591)             # -16.591: the 5% critical value of MZ_alpha with a trend
     0.050001...
     """
-    return _values(DET_MZA_CDF, D, y, c, _opts(c0, None, 0.0, None, verified), dfl_num(gls, "gls"), name="y")
+    return _values(DET_MZA_CDF, D, y, c, _opts(c0, start, gamma0, None, verified), dfl_num(gls, "gls"), name="y")
 
 
-def mza_quantile(D, p, c=0, *, gls=-13.5, y0=-20, tol=1e-9, c0=0):
+def mza_quantile(D, p, c=0, *, gls=-13.5, y0=-20, tol=1e-9, c0=0, start=None, gamma0=0):
     """Quantiles of the limit of MZ_alpha with the data GLS-detrended at cbar = ``gls``.
 
     Parameters
@@ -1296,6 +1344,8 @@ def mza_quantile(D, p, c=0, *, gls=-13.5, y0=-20, tol=1e-9, c0=0):
         The tolerance.
     c0 : float, default 0
         The local null value.
+    start, gamma0
+        As in `dist_cdf`.
 
     Returns
     -------
@@ -1308,10 +1358,10 @@ def mza_quantile(D, p, c=0, *, gls=-13.5, y0=-20, tol=1e-9, c0=0):
     >>> mza_quantile(trend(1), 0.05)          # (-17.3 in the simulated table of Ng and Perron, 2001)
     -16.591095...
     """
-    return _quantiles(DET_MZA_Q, D, p, c, _opts(c0), dfl_num(gls, "gls"), dfl_num(y0, "y0"), dfl_num(tol, "tol"))
+    return _quantiles(DET_MZA_Q, D, p, c, _opts(c0, start, gamma0), dfl_num(gls, "gls"), dfl_num(y0, "y0"), dfl_num(tol, "tol"))
 
 
-def msb_cdf(D, x, c=0, *, gls=-13.5):
+def msb_cdf(D, x, c=0, *, gls=-13.5, start=None, gamma0=0):
     """Limiting distribution of MSB of Ng and Perron (Stock's modified Sargan-Bhargava statistic) with the data
     GLS-detrended at cbar = ``gls``: MSB => sqrt(V_g), so that F(x) = P(V_g <= x^2).
 
@@ -1325,6 +1375,8 @@ def msb_cdf(D, x, c=0, *, gls=-13.5):
         The local-to-unity parameter.
     gls : float, default -13.5
         The GLS detrending.
+    start, gamma0
+        As in `dist_cdf`.
 
     Returns
     -------
@@ -1341,10 +1393,10 @@ def msb_cdf(D, x, c=0, *, gls=-13.5):
     >>> msb_cdf(trend(1), 0.171)               # 0.171: the 5% critical value of MSB with a trend (msb_quantile)
     0.0499...
     """
-    return _values(DET_MSB_CDF, D, x, c, _NOOPTS, dfl_num(gls, "gls"))
+    return _values(DET_MSB_CDF, D, x, c, _opts(0.0, start, gamma0), dfl_num(gls, "gls"))
 
 
-def msb_quantile(D, p, c=0, *, gls=-13.5):
+def msb_quantile(D, p, c=0, *, gls=-13.5, start=None, gamma0=0):
     """Quantiles of the limit of MSB with the data GLS-detrended at cbar = ``gls`` (by bisection; it rejects for small
     values).
 
@@ -1358,6 +1410,8 @@ def msb_quantile(D, p, c=0, *, gls=-13.5):
         The local-to-unity parameter.
     gls : float, default -13.5
         The GLS detrending.
+    start, gamma0
+        As in `dist_cdf`.
 
     Returns
     -------
@@ -1370,7 +1424,7 @@ def msb_quantile(D, p, c=0, *, gls=-13.5):
     >>> msb_quantile(trend(1), 0.05)           # (0.168 in the simulated table of Ng and Perron, 2001)
     0.171040...
     """
-    return _quantiles(DET_MSB_Q, D, p, c, _NOOPTS, dfl_num(gls, "gls"))
+    return _quantiles(DET_MSB_Q, D, p, c, _opts(0.0, start, gamma0), dfl_num(gls, "gls"))
 
 
 def empty_caches():

@@ -6,7 +6,7 @@ import numpy as np
 
 from . import _engine, _general
 from ._design import Design, is_trend
-from ._route import CLASSICAL, ENGINE_DOC, design_tuple, dfl_engine, route_x, spec_of
+from ._route import CLASSICAL, ENGINE_DOC, design_tuple, dfl_engine, route_x, spec_of, start_code
 from ._ltratio import ERRORS_DOC
 from ._utils import dfl_case, dfl_flag, dfl_imethod, dfl_num, dfl_real, dfl_shape, dfl_tol, f64, fill_doc
 
@@ -186,7 +186,8 @@ def _general_lin(b, a, S, c):
 
 
 @fill_doc(errors=ERRORS_DOC, references=ERS_REFERENCE_DOC, engine=ENGINE_DOC, inv=INV_DOC)
-def power_envelope(c, cas="DK", alpha=0.05, *, engine="auto", method="auto", tol=1e-12, verified=False, err=False):
+def power_envelope(c, cas="DK", alpha=0.05, *, engine="auto", method="auto", tol=1e-12, verified=False, err=False,
+                   start=None, gamma0=0):
     """Asymptotic power envelope of Elliott, Rothenberg and Stock (1996).
 
     The power at ``c`` of the point-optimal level-``alpha`` test against ``c`` itself, the envelope of the powers
@@ -206,6 +207,9 @@ def power_envelope(c, cas="DK", alpha=0.05, *, engine="auto", method="auto", tol
         The level of the tests.
     {engine}
     {inv}
+    start, gamma0
+        With a design, as in `pt_envelope`: ``weight_first(D)`` with ``start="stationary"`` is the envelope under a
+        stationary start (Elliott, 1999); for every other design the zero start only. Not with a case string.
 
     Returns
     -------
@@ -257,8 +261,12 @@ def power_envelope(c, cas="DK", alpha=0.05, *, engine="auto", method="auto", tol
     e = dfl_engine(engine)
     im = dfl_imethod(method, "power_envelope")
     ve = dfl_flag(verified, "verified")
+    st = start_code(start, dfl_num(gamma0, "gamma0"), "gamma0")
+    if not isinstance(cas, Design) and (start is not None or st != 0):
+        raise ValueError("start and gamma0 apply to a design (the envelope of weight_first(D) under a stationary start)")
     if isinstance(cas, Design):
-        case = "DK" if is_trend(cas, -1) or is_trend(cas, 0) else "DG" if is_trend(cas, 1) else None
+        # (a start that is not zero: pt_envelope, which refuses it but for weight_first)
+        case = None if st != 0 else "DK" if is_trend(cas, -1) or is_trend(cas, 0) else "DG" if is_trend(cas, 1) else None
         if case is None:
             if e == CLASSICAL:
                 raise ValueError("engine='classical': the envelope of the classical engine has the cases DK (DU) and DG "
@@ -266,7 +274,7 @@ def power_envelope(c, cas="DK", alpha=0.05, *, engine="auto", method="auto", tol
             if im != 0:
                 raise ValueError("power_envelope: method applies to the cases DK (DU) and DG; the envelope of a design is "
                                  "pt_envelope")
-            v = _general.pt_envelope(cas, c, level=alpha)
+            v = _general.pt_envelope(cas, c, level=alpha, start=start, gamma0=gamma0)
             x = dfl_real(c, "c")
             return _with_err(v, np.full(x.size, np.nan), x, err)
         cas = case

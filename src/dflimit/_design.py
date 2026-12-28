@@ -1,5 +1,5 @@
 """The designs of the general engine: the class Design and its constructors trend, perron, fdesign, ltrend,
-design_from_matrix and detrend_first (the names of the Julia package DFLimit.jl).
+design_from_matrix, detrend_first and weight_first (the names of the Julia package DFLimit.jl).
 
 A design is the piecewise smooth deterministic part d(r), r in [0, 1], of the regression of y_t on d(t/n) and y_{t-1}
 (the limit of the regressors of a sample of size n): K regressors, polynomial on each of the pieces br[j] < r <= br[j+1]
@@ -33,9 +33,9 @@ class Design:
     ``0 = br[0] < br[1] < ... < br[np] = 1`` (r = 0 belongs to the first piece; a regressor is left-continuous at a
     break, so that the level-shift dummy 1{r > lambda} is 0 at r = lambda, as 1{t > T_B} in the regression).
 
-    Designs are made by the constructors `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix` and
-    `detrend_first`, or directly from the break points and the coefficients (the class ``Determ`` of the Julia
-    package). A design is immutable and hashable; two designs with the same break points, coefficients and statistic
+    Designs are made by the constructors `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`,
+    `detrend_first` and `weight_first`, or directly from the break points and the coefficients (the class ``Determ`` of
+    the Julia package). A design is immutable and hashable; two designs with the same break points, coefficients and statistic
     are equal.
 
     Parameters
@@ -49,6 +49,8 @@ class Design:
         Whether the coefficients of piece j are those of the local variable ``r - br[j]``.
     first : bool, default False
         The statistic that detrends first (see `detrend_first`) instead of the one-step regression.
+    weighted : bool, default False
+        GLS detrending with the first observation weighted (see `weight_first`); not together with ``first``.
     name : str, optional
         A description, shown by ``repr``.
 
@@ -64,7 +66,7 @@ class Design:
         The number of pieces.
     degree : int
         The degree of the polynomials.
-    loc, first : bool
+    loc, first, weighted : bool
         As the parameters.
     name : str
         The description.
@@ -73,7 +75,7 @@ class Design:
         whose J(lambda) enters the law, as against kinks and the computational breaks of `fdesign`, `ltrend` and
         `design_from_matrix`. The engine's own rule decides (``dfl_design_jumps``): a break jumps where the values
         of some regressor on its two sides differ by more than 1e-6 of the range of that regressor. The statistic
-        (``first``) does not matter.
+        (``first``, ``weighted``) does not matter.
 
     Examples
     --------
@@ -92,9 +94,10 @@ class Design:
     True
     """
 
-    __slots__ = ("_br", "_cb", "_K", "_deg", "_loc", "_first", "_name")
+    # (_stat: the statistic of the engine, 0 the one-step regression, 1 detrending first, 2 the first observation weighted)
+    __slots__ = ("_br", "_cb", "_K", "_deg", "_loc", "_stat", "_name")
 
-    def __init__(self, br, coef, *, loc=False, first=False, name=None):
+    def __init__(self, br, coef, *, loc=False, first=False, weighted=False, name=None):
         b = dfl_real(br, "br").ravel()
         C = dfl_real(coef, "coef")
         if b.size < 2 or not np.all(np.isfinite(b)) or b[0] != 0 or b[-1] != 1 or not np.all(np.diff(b) > 0):
@@ -106,16 +109,18 @@ class Design:
             raise ValueError("coef must have the shape (np, deg + 1, K), np the number of pieces")
         if not np.all(np.isfinite(C)):
             raise ValueError("coef must be finite")
-        if not isinstance(loc, (bool, np.bool_)) or not isinstance(first, (bool, np.bool_)):
-            raise TypeError("loc and first must be True or False")
+        if not all(isinstance(v, (bool, np.bool_)) for v in (loc, first, weighted)):
+            raise TypeError("loc, first and weighted must be True or False")
+        if first and weighted:
+            raise ValueError("first and weighted exclude each other: GLS detrending detrends first already")
         if name is not None and not isinstance(name, str):
             raise TypeError("name must be a string")
         # (the engine's layout: piece j, regressor i, power k at j (deg + 1) K + i (deg + 1) + k)
         cb = np.ascontiguousarray(np.transpose(C, (0, 2, 1))).tobytes()
-        self._set(b.tobytes(), cb, C.shape[2], C.shape[1] - 1, bool(loc), bool(first), name or "design")
+        self._set(b.tobytes(), cb, C.shape[2], C.shape[1] - 1, bool(loc), 2 if weighted else int(first), name or "design")
 
-    def _set(self, brb, cb, K, deg, loc, first, name):
-        for k, v in zip(Design.__slots__, (brb, cb, int(K), int(deg), bool(loc), bool(first), name)):
+    def _set(self, brb, cb, K, deg, loc, stat, name):
+        for k, v in zip(Design.__slots__, (brb, cb, int(K), int(deg), bool(loc), int(stat), name)):
             object.__setattr__(self, k, v)
 
     @classmethod
@@ -127,7 +132,7 @@ class Design:
 
     def _tuple(self):
         """The tuple of the gateway (_engine.c)."""
-        return (self._br, self._cb, self._K, self._deg, int(self._loc), int(self._first))
+        return (self._br, self._cb, self._K, self._deg, int(self._loc), self._stat)
 
     def __setattr__(self, name, value):
         raise AttributeError("a Design is immutable")
@@ -165,7 +170,11 @@ class Design:
 
     @property
     def first(self):
-        return self._first
+        return self._stat == 1
+
+    @property
+    def weighted(self):
+        return self._stat == 2
 
     @property
     def name(self):
@@ -190,8 +199,10 @@ class Design:
              f"{'' if npc == 1 else 's'} of degree {self._deg}")
         if self._loc:
             s += ", local coefficients"
-        if self._first:
+        if self.first:
             s += ", the statistic that detrends first"
+        if self.weighted:
+            s += ", the first observation weighted"
         return s + ")"
 
     def value(self, r):
@@ -464,7 +475,9 @@ def detrend_first(D):
     regression of the differenced residual on it (Perron and Vogelsang), with a dummy for the observation after each
     jump of d. The one-step regression is invariant to the trend coefficients only when the span of d is closed under
     differentiation (polynomial trends, Perron's models A and C); for a break in the slope alone (model B) the test
-    that detrends first is the valid one. Zero start only; no moments; GLS detrending detrends first already.
+    that detrends first is the valid one. Every start (zero, fixed, stationary); no moments; GLS detrending detrends
+    first already. With a stationary start J(0) enters the numerator as in the one-step regression, with this statistic's
+    own matrix (the corollary on a normal start of the lead paper).
 
     Parameters
     ----------
@@ -482,12 +495,65 @@ def detrend_first(D):
     """
     if not isinstance(D, Design):
         raise TypeError("D must be a Design")
+    if D.weighted:
+        raise ValueError("detrend_first(D): D is a design of weight_first, whose weight belongs to the regression of GLS detrending; the statistic that detrends first has no such regression")
     return Design._of(_engine.design_first(D._tuple()), D.name + " (detrended first)")
+
+
+def weight_first(D):
+    """The design D for GLS detrending with the first observation weighted as under a stationary start (Elliott, 1999).
+
+    With ``gls=cbar`` and abar = 1 + cbar/n the trend coefficients are the least squares coefficients of
+    ((1 - abar^2)^{1/2} y_1, y_2 - abar y_1, ..., y_n - abar y_{n-1}) on the trend functions transformed in the same way,
+    where ``gls=cbar`` with ``D`` itself gives the first observation the weight one (Elliott, Rothenberg and Stock,
+    1996). The rest of the statistic is the same. Used wherever a design is taken together with ``gls``, for any design,
+    whatever the values of its trend functions at the origin, with a zero and with the stationary start, and with regimes
+    (``vol``). A fixed start that is not zero is refused, and so are the design without ``gls``, a design of
+    `detrend_first`, and `detrend_first` of the weighted design. With trend functions that vanish at the origin and
+    a zero start the law is that of ``D`` itself.
+
+    The point-optimal functions (`pt_cdf`, `pt_pdf`, `pt_quantile`, `pt_power`, `pt_envelope`) take the design as well,
+    without ``gls``: the test of Elliott (1999), for every design with an intercept.
+
+    Parameters
+    ----------
+    D : Design
+
+    Returns
+    -------
+    Design
+
+    References
+    ----------
+    Elliott, G. (1999), "Efficient tests for a unit root when the initial observation is drawn from its unconditional
+    distribution", International Economic Review 40, 767-783.
+
+    See Also
+    --------
+    dist_cdf, pt_envelope
+
+    Examples
+    --------
+    >>> from dflimit import dist_cdf, dist_quantile, trend, weight_first
+    >>> E = weight_first(trend(0))
+    >>> E
+    Design('intercept (DU) (first observation weighted)': K = 1 regressor, 1 piece of degree 0, the first observation weighted)
+    >>> q = dist_quantile(E, 0.05, gls=-10)
+    >>> q
+    -2.7367...
+    >>> dist_cdf(E, q, -10, gls=-10, start="stationary")     # the power at c = -10 under a stationary start
+    0.38418...
+    """
+    if not isinstance(D, Design):
+        raise TypeError("D must be a Design")
+    if D.weighted:
+        return D
+    return Design._of(_engine.design_weight(D._tuple()), D.name + " (first observation weighted)")
 
 
 def is_trend(D, p):
     """Whether D is trend(p) (the monomial basis, the one-step regression), as the engine's router decides."""
-    if D.first or D.loc or D.K != p + 1 or D.npieces != 1 or D.degree != max(p, 0):
+    if D._stat != 0 or D.loc or D.K != p + 1 or D.npieces != 1 or D.degree != max(p, 0):
         return False
     return D._cb == _engine.design_trend(p)[1]
 

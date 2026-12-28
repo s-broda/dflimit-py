@@ -24,22 +24,32 @@ static int norm_start(int start, double gamma0) { return start == DFL_START_FIXE
 /* ---- the guard (handval of DFPar.jl): the classical (low-rank) engine for a classical design, the general engine's
  * inversion on paths otherwise or where the classical one refuses; a warning (once a call) that names the case and which of
  * the guard's checks failed (par_guardwhy); where the inversion on paths has no value either (NaN), NaN with a second
- * warning (once a call) ---- */
+ * warning (once a call).  A fixed start under regimes, or under GLS detrending where it is in the denominator: NaN with a
+ * warning ---- */
 int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen)
 {
-    par_law_count(Q);
     const dfl_design *D; double c, gamma0, gls; int start, model; const dfl_vol *vol;
     par_law_ident(Q, &D, &c, &start, &gamma0, &gls, &vol, &model);
     double c0 = par_law_c0(Q);
     int st = norm_start(start, gamma0);
     char why[200]; par_guardwhy(Q, why, sizeof why);
     char head[400];
-    int k = snprintf(head, sizeof head, "the t-ratio's distribution, a design of %d regressors on %d pieces%s", D->K, D->np, D->first ? " (detrended first)" : "");
+    int k = snprintf(head, sizeof head, "the t-ratio's distribution, a design of %d regressors on %d pieces%s", D->K, D->np, D->first == 1 ? " (detrended first)" : D->first == 2 ? " (first observation weighted)" : "");
     if (model && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, " (case %s)", case_name(model, st == DFL_START_STAT));
     if (k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c = %g", c);
     if (c0 != 0 && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c0 = %g", c0);
     if (st != DFL_START_ZERO && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", start = %s", st == DFL_START_STAT ? "stationary" : "fixed");
     if (st == DFL_START_FIXED && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gamma0 = %g", gamma0);
+    /* (a fixed start under regimes, or with GLS detrending in the denominator (kappa = 0, lam = 1/2): the inversion on paths
+     * does not compute the first and fails for the second where the guard trips, so there is no value) */
+    double lam; par_law_info(Q, NULL, NULL, &lam, NULL, NULL, NULL);
+    if (st == DFL_START_FIXED && (vol || (!isnan(gls) && lam == 0.5))) {
+        if (!isnan(gls) && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gls = %g", gls);
+        det_warn("%s%s: the formula along parabolas %s here; NaN is returned", head, vol ? ", with regimes" : "", why);
+        *v = NAN;
+        return 0;
+    }
+    par_law_count(Q);
     if (model) {
         char e2[512]; dfl_spec S = {NULL, model, st, st == DFL_START_FIXED ? gamma0 : 0.0, NAN};
         if (dfl_engine_dist_old(kind, 1, &q, &S, c, c0, DFL_ENGINE_CLASSICAL, 0, 0, v, e2, sizeof e2) == 0) {

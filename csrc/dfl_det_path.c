@@ -9,7 +9,7 @@
 
 /* ---- the transform model: its work space, its transform at t and its t_* ---- */
 static det_tm tm_of_model(const det_model *Mo) { det_tm T = {Mo, NULL, Mo->r, Mo->rp, Mo->rm, Mo->start, Mo->g0}; return T; }
-static det_tm tm_of_vol(const det_vmodel *VM) { det_tm T = {&VM->mr->Mo, VM, VM->r, VM->rp, VM->rm, VM->start, 0.0}; return T; }
+static det_tm tm_of_vol(const det_vmodel *VM) { det_tm T = {&VM->mr->Mo, VM, VM->r, VM->rp, VM->rm, VM->start, VM->g0}; return T; }
 /* (the volatility model by its work space, VolWork; the model by two sweeps, vm->step, by its own, StepWork) */
 typedef struct { const det_tm *T; det_work W; det_vwork V; det_swork S; } tw_t;
 static int tw_init(tw_t *w, const det_tm *T, void *buf, size_t bytes)
@@ -22,7 +22,7 @@ static void tw_free(tw_t *w) { if (w->T->vm && w->T->vm->step) det_swork_free(&w
 static int tw_parts(tw_t *w, double c, cdouble t, cdouble *ld, cdouble *mu, det_fixt *fx)
 {
     if (w->T->vm && w->T->vm->step) return det_step_parts(&w->S, t, ld, mu);
-    if (w->T->vm) return det_vol_parts(&w->V, t, ld, mu);
+    if (w->T->vm) return det_vol_parts(&w->V, t, ld, mu, fx);
     cdouble th;
     return det_mgfparts(&w->W, c, t, &th, ld, mu, fx);
 }
@@ -735,7 +735,7 @@ det_path *det_v_path(const dfl_design *D, double cbar, int start, double g0, dou
 
 /* =====================================================================================================================
  * The volatility and persistence regimes (src/DFDet_vol.jl): the model of a design with the regimes (vol_model: with
- * least squares or GLS detrending, the one-step regression or the statistic that detrends first, a zero or a normal start),
+ * least squares or GLS detrending, the one-step regression or the statistic that detrends first, any start),
  * and the model by two sweeps of the same statistic (step_model of src/DFDet_step.jl, whose transform is dfl_det_step.c),
  * cached together, and their outer contours (vol_path, keyed by the model, which holds the design, cbar, the start, v0 and
  * its kind), cached
@@ -748,7 +748,7 @@ static void vol_free_locked(det_vmodel *VM)
 {
     if (VM->mr) mref_unref_locked(VM->mr);
     free(VM->lam); free(VM->om); free(VM->cr); free(VM->L); free(VM->om2); free(VM->c); free(VM->bpos);
-    free(VM->A); free(VM->B); free(VM->Lx); free(VM->Dv); free(VM->pc); free(VM->jidx); free(VM->r0);
+    free(VM->yb); free(VM->bq); free(VM->A); free(VM->B); free(VM->Lx); free(VM->Dv); free(VM->pc); free(VM->jidx); free(VM->r0);
     free(VM);
 }
 static void vol_unref_locked(det_vmodel *VM) { if (VM && --VM->refs == 0) vol_free_locked(VM); }
@@ -809,13 +809,13 @@ static unsigned long long vol_key(const dfl_design *D, int nreg, const double *l
     return h;
 }
 /* vol_model: the design refined at the regime boundaries, its prepared design by least squares or GLS detrending
- * (prep_cached(D, gls)) and the engine's model of it with the start (which refuses a start with GLS detrending or with the
- * statistic that detrends first), the pieces, the extended vector ell, and with a normal start J(0) as the last functional
- * with the matrices of the engine's stationary start */
-det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, double v0, char *err, size_t errlen)
+ * (prep_cached(D, gls)) and the engine's model of it with the start, the pieces, the extended vector ell, and with a normal
+ * start J(0) as the last functional with the matrices of the engine's stationary start */
+det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, double v0, char *err, size_t errlen)
 {
-    if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; gamma0 != 0 is refused before, det_vol_args) */
-    if (start != 0 && start != 2) { snprintf(err, errlen, "vol_model: start must be zero (0) or stationary (2) (the fixed start under regimes is not computed)"); return NULL; }
+    if (start == 1 && g0 == 0) start = 0;
+    if (start != 1) g0 = 0;
+    if (start < 0 || start > 2) { snprintf(err, errlen, "vol_model: start must be zero (0), fixed (1) or stationary (2)"); return NULL; }
     int nreg = v->nreg;
     double *lam = malloc((nreg + 1) * sizeof(double)), *om = malloc(nreg * sizeof(double)), *crc = malloc(nreg * sizeof(double));
     if (!lam || !om || !crc) { free(lam); free(om); free(crc); snprintf(err, errlen, "out of memory"); return NULL; }
@@ -824,17 +824,18 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
     for (int i = 0; i < nreg; i++) { om[i] = v->omega ? v->omega[i] : 1.0; s2 += om[i] * om[i] * (lam[i + 1] - lam[i]); }
     double sc = sqrt(s2);
     for (int i = 0; i < nreg; i++) { om[i] /= sc; crc[i] = cr[i]; }
-    unsigned long long key = vol_key(D, nreg, lam, om, crc, start, gls, v0);
+    unsigned long long key = vol_key(D, nreg, lam, om, crc, start, gls, start == 1 ? g0 : v0);
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) { det_vmodel *VM = VOLC[i].VM; VM->refs++; dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return VM; }
     dfl_unlock(&CLOCK_);
     dfl_design Dr;
     if (vol_refine(D, nreg + 1, lam, &Dr)) { free(lam); free(om); free(crc); snprintf(err, errlen, "out of memory"); return NULL; }
-    det_prep *P = det_prep_cached(&Dr, gls, err, errlen);
+    det_prep *P0 = det_prep_cached(&Dr, gls, err, errlen);
     free(Dr.br); free(Dr.C);
-    if (!P) { free(lam); free(om); free(crc); return NULL; }
-    det_model_ref *mr = mref_new(P, start, 0.0, err, errlen);
-    if (!mr) { det_prep_release(P); free(lam); free(om); free(crc); return NULL; }
+    if (!P0) { free(lam); free(om); free(crc); return NULL; }
+    det_model_ref *mr = mref_new(P0, start, g0, err, errlen);
+    if (!mr) { det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
+    const det_prep *P = mr->Mo.P;        /* (with GLS detrending and a start its basis may have one function more, model_gls_stat) */
     det_vmodel *VM = calloc(1, sizeof *VM);
     VM->mr = mr; VM->P = P; VM->nreg = nreg; VM->lam = lam; VM->om = om; VM->cr = crc; VM->key = key; VM->refs = 1;
     int np = P->np, N = P->N, r = P->r;
@@ -858,8 +859,8 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
     VM->Ne = Ne; VM->start = mr->Mo.start; VM->N = Ne; VM->v0 = 0;
     VM->cmin = crc[0]; for (int i = 1; i < nreg; i++) VM->cmin = dmin(VM->cmin, crc[i]);
     if (VM->start == 2) {
-        /* a normal start: J(0) the last functional, the matrices of the engine's stationary start (det_model_make), A bordered
-         * by b/2 and -1/2 and B by zeros, and the inertia of A that of the engine's model */
+        /* a normal start: J(0) the last functional, the matrices of the engine's stationary start (det_model_make, for every
+         * statistic) with zeros at the regime boundaries, and the inertia of A that of the engine's model */
         if (isnan(v0)) v0 = VM->om2[0] / (-2 * VM->c[0]);
         if (!(isfinite(v0) && v0 > 0)) {
             snprintf(err, errlen, "the variance of a normal start must be positive and finite (the stationary start of the first regime needs c < 0 there)");
@@ -868,9 +869,11 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
         int Nx = Ne + 1;
         VM->N = Nx; VM->v0 = v0;
         VM->A = calloc((size_t) Nx * Nx, sizeof(double)); VM->B = calloc((size_t) Nx * Nx, sizeof(double));
-        for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) { VM->A[i + (size_t) j * Nx] = P->A[i + (size_t) j * N]; VM->B[i + (size_t) j * Nx] = P->B[i + (size_t) j * N]; }
-        for (int i = 0; i < N; i++) VM->A[i + (size_t) Ne * Nx] = VM->A[Ne + (size_t) i * Nx] = P->b[i] / 2;
-        VM->A[Ne + (size_t) Ne * Nx] = -0.5;
+        for (int j = 0; j <= N; j++) for (int i = 0; i <= N; i++) {
+            size_t e = (i < N ? i : Ne) + (size_t) (j < N ? j : Ne) * Nx;
+            VM->A[e] = mr->Mo.A[i + (size_t) j * (N + 1)]; VM->B[e] = mr->Mo.B[i + (size_t) j * (N + 1)];
+        }
+        VM->yb = calloc(Nx, sizeof(double)); VM->bq = calloc(Nx, sizeof(double));
         det_keep_eig(Nx, VM->A, &VM->Dv, &VM->Lx, &VM->r, &VM->rp, &VM->rm);
         if (VM->r != mr->Mo.r || VM->rp != mr->Mo.rp || VM->rm != mr->Mo.rm) {
             snprintf(err, errlen, "vol_model: internal error: the inertia of the numerator with the start differs from that of the engine's model");
@@ -881,7 +884,9 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
         VM->Lx = calloc((size_t) Ne * imax(r, 1), sizeof(double)); VM->Dv = malloc(imax(r, 1) * sizeof(double));
         for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) { VM->A[i + (size_t) j * Ne] = P->A[i + (size_t) j * N]; VM->B[i + (size_t) j * Ne] = P->B[i + (size_t) j * N]; }
         for (int k = 0; k < r; k++) { for (int i = 0; i < N; i++) VM->Lx[i + (size_t) k * Ne] = P->L[i + (size_t) k * N]; VM->Dv[k] = P->Dv[k]; }
-        VM->r = r; VM->rp = P->rp; VM->rm = P->rm;
+        VM->r = r; VM->rp = P->rp; VM->rm = P->rm; VM->g0 = mr->Mo.g0;
+        VM->yb = calloc(Ne, sizeof(double)); VM->bq = calloc(Ne, sizeof(double));
+        for (int i = 0; i < N; i++) { VM->yb[i] = mr->Mo.yb[i]; VM->bq[i] = mr->Mo.bq[i]; }
     }
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) {
@@ -897,14 +902,14 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
     return VM;
 }
 /* step_model (src/DFDet_step.jl): the model by two sweeps of the design D as given (its prepared design by least squares or
- * GLS detrending, prep_cached(D, gls), and the engine's model of it with the start, which refuses a start with GLS
- * detrending or with the statistic that detrends first), the steps (the regime boundaries and the breaks of the prepared
- * design: lengths, omega^2, c, the piece of the design, the left end and the jump date there), the design's own matrices,
- * and with a normal start J(0) as the last functional with the matrices of the engine's stationary start; in the cache of
- * the volatility models (its key that of vol_model with the start, marked as a model by two sweeps) */
+ * GLS detrending, prep_cached(D, gls), and the engine's model of it with the start, zero or stationary), the steps (the
+ * regime boundaries and the breaks of the prepared design: lengths, omega^2, c, the piece of the design, the left end and
+ * the jump date there), the design's own matrices, and with a normal start J(0) as the last functional with the matrices of
+ * the engine's stationary start; in the cache of the volatility models (its key that of vol_model with the start, marked as
+ * a model by two sweeps) */
 det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen)
 {
-    if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; gamma0 != 0 is refused before, det_vol_args) */
+    if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; one with gamma0 != 0 takes det_vol_model) */
     if (start != 0 && start != 2) { snprintf(err, errlen, "step_model: the start must be zero (0) or stationary (2)"); return NULL; }
     int nreg = v->nreg;
     double *lam = malloc((nreg + 1) * sizeof(double)), *om = malloc(nreg * sizeof(double)), *crc = malloc(nreg * sizeof(double));
@@ -919,10 +924,11 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) { det_vmodel *VM = VOLC[i].VM; VM->refs++; dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return VM; }
     dfl_unlock(&CLOCK_);
-    det_prep *P = det_prep_cached(D, gls, err, errlen);
-    if (!P) { free(lam); free(om); free(crc); return NULL; }
-    det_model_ref *mr = mref_new(P, start, 0.0, err, errlen);
-    if (!mr) { det_prep_release(P); free(lam); free(om); free(crc); return NULL; }
+    det_prep *P0 = det_prep_cached(D, gls, err, errlen);
+    if (!P0) { free(lam); free(om); free(crc); return NULL; }
+    det_model_ref *mr = mref_new(P0, start, 0.0, err, errlen);
+    if (!mr) { det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
+    const det_prep *P = mr->Mo.P;        /* (det_vol_model) */
     det_vmodel *VM = calloc(1, sizeof *VM);
     VM->mr = mr; VM->P = P; VM->nreg = nreg; VM->lam = lam; VM->om = om; VM->cr = crc; VM->key = key; VM->refs = 1; VM->step = 1;
     /* the boundaries of the steps: those of the regimes and the breaks of the prepared design (a break within 1e-12 of a
@@ -956,8 +962,7 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
     int N = P->N, r = P->r;
     VM->Ne = N; VM->start = mr->Mo.start;
     if (VM->start == 2) {
-        /* a normal start: J(0) the last functional, the matrices of the engine's stationary start, A bordered by b/2 and -1/2
-         * and B by zeros, and the inertia of A that of the engine's model */
+        /* a normal start: J(0) the last functional, the matrices of the engine's stationary start (det_model_make) */
         double v0 = VM->om2[0] / (-2 * VM->c[0]);
         if (!(isfinite(v0) && v0 > 0)) {
             snprintf(err, errlen, "the stationary start of the first regime needs c < 0 there");
@@ -965,15 +970,11 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
         }
         int Nx = N + 1;
         VM->N = Nx; VM->v0 = v0;
-        VM->A = calloc((size_t) Nx * Nx, sizeof(double)); VM->B = calloc((size_t) Nx * Nx, sizeof(double));
-        for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) { VM->A[i + (size_t) j * Nx] = P->A[i + (size_t) j * N]; VM->B[i + (size_t) j * Nx] = P->B[i + (size_t) j * N]; }
-        for (int i = 0; i < N; i++) VM->A[i + (size_t) N * Nx] = VM->A[N + (size_t) i * Nx] = P->b[i] / 2;
-        VM->A[N + (size_t) N * Nx] = -0.5;
-        det_keep_eig(Nx, VM->A, &VM->Dv, &VM->Lx, &VM->r, &VM->rp, &VM->rm);
-        if (VM->r != mr->Mo.r || VM->rp != mr->Mo.rp || VM->rm != mr->Mo.rm) {
-            snprintf(err, errlen, "step_model: internal error: the inertia of the numerator with the start differs from that of the engine's model");
-            dfl_lock(&CLOCK_); vol_unref_locked(VM); dfl_unlock(&CLOCK_); return NULL;
-        }
+        int rx = VM->r = mr->Mo.r; VM->rp = mr->Mo.rp; VM->rm = mr->Mo.rm;
+        VM->A = malloc((size_t) Nx * Nx * sizeof(double)); VM->B = malloc((size_t) Nx * Nx * sizeof(double));
+        VM->Lx = malloc((size_t) Nx * imax(rx, 1) * sizeof(double)); VM->Dv = malloc(imax(rx, 1) * sizeof(double));
+        memcpy(VM->A, mr->Mo.A, (size_t) Nx * Nx * sizeof(double)); memcpy(VM->B, mr->Mo.B, (size_t) Nx * Nx * sizeof(double));
+        memcpy(VM->Lx, mr->Mo.L, (size_t) Nx * rx * sizeof(double)); memcpy(VM->Dv, mr->Mo.Dv, rx * sizeof(double));
     } else {
         VM->N = N; VM->v0 = 0;
         VM->A = malloc((size_t) N * N * sizeof(double)); VM->B = malloc((size_t) N * N * sizeof(double));

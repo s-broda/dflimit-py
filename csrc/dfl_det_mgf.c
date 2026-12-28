@@ -257,6 +257,70 @@ static void hmat(det_work *W, const cdouble *S)
     }
 }
 
+/* The data of the fixed start at one t (fixdata of DFDet.jl; the engine's transform and that of the regimes) from the
+ * covariance S of ell under the tilted process, the mean h of ell under that process started at one, the tilt Q0 = t B +
+ * diag(gam) of the zero start (ngam entries of gam: gamma at J(1); with regimes Gamma), the factors M, piv of M0 = I - 2 Q0 S,
+ * the coefficient -ga of J(0)^2 in Girsanov's exponent (gamma; with regimes that of the first piece), the eigenvectors L and
+ * eigenvalues Dv of A, the shift yb and H.  With mt = h + yb, v0 = Q0 (h - yb) + t bq, qt = -2 Q0 yb + t bq: the start in the
+ * denominator (bq, cq of model_gls_fixed) adds t bq to the linear term and t cq to the constant.  1 if out of memory */
+static int fixdata(int N, int r, const cdouble *S, const cdouble *h, const double *B, cdouble t, int ngam, const cdouble *gam, const cdouble *M,
+                   const int *piv, cdouble ga, const double *L, const double *Dv, const double *yb, const double *bq, double cq, const cdouble *Hm, det_fixt *fx)
+{
+    cdouble wb[6 * 32], *wk = N <= 32 ? wb : malloc((size_t) 6 * N * sizeof(cdouble));
+    if (!wk) return 1;
+    cdouble *mt = wk, *v0 = wk + N, *qt = v0 + N, *tmp = qt + N, *a0 = tmp + N, *aq = a0 + N;
+    cdouble yqy = DZERO; int den = cq != 0;
+    for (int i = 0; i < N; i++) if (bq[i] != 0) den = 1;
+    for (int i = 0; i < N; i++) {
+        cdouble q0hy = DZERO, q0y = DZERO;
+        for (int j = 0; j < N; j++) {
+            cdouble qij = cscale(B[i + j * N], t);
+            if (i == j && i < ngam) qij = cadd(qij, gam[i]);
+            q0hy = cadd(q0hy, cmul(qij, caddr(h[j], -yb[j])));
+            q0y = cadd(q0y, cscale(yb[j], qij));
+        }
+        v0[i] = q0hy; qt[i] = cscale(-2, q0y);
+        yqy = cadd(yqy, cscale(yb[i], qt[i]));           /* (yb' (Q0 yb) = -(yb' qt)/2, qt without the start in the denominator) */
+        if (den) { cdouble tb = cscale(bq[i], t); v0[i] = cadd(v0[i], tb); qt[i] = cadd(qt[i], tb); }
+        mt[i] = caddr(h[i], yb[i]);
+    }
+    yqy = cscale(-0.5, yqy);
+    for (int i = 0; i < N; i++) { a0[i] = v0[i]; aq[i] = qt[i]; }
+    det_csolve(N, M, piv, a0); det_csolve(N, M, piv, aq);
+    cdouble mta0 = DZERO, qsaq = DZERO;
+    for (int i = 0; i < N; i++) mta0 = cadd(mta0, cmul(mt[i], a0[i]));
+    /* S aq into tmp, qt' S aq */
+    for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], aq[j])); tmp[i] = s; }
+    for (int i = 0; i < N; i++) qsaq = cadd(qsaq, cmul(qt[i], tmp[i]));
+    fx->cf = cadd(cadd(cneg(ga), yqy), cadd(mta0, cscale(0.5, qsaq)));
+    if (den) fx->cf = cadd(fx->cf, cscale(cq, t));
+    /* w2 = Dv .* (L' (S aq)) */
+    for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->w2[k] = cscale(Dv[k], s); }
+    /* w1 = 2 Dv .* (L' (S a0)) + Dv .* (L' mt) */
+    for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], a0[j])); tmp[i] = s; }
+    for (int k = 0; k < r; k++) {
+        cdouble s1 = DZERO, s2 = DZERO;
+        for (int i = 0; i < N; i++) { s1 = cadd(s1, cscale(L[i + (size_t) k * N], tmp[i])); s2 = cadd(s2, cscale(L[i + (size_t) k * N], mt[i])); }
+        fx->w1[k] = cadd(cscale(2 * Dv[k], s1), cscale(Dv[k], s2));
+    }
+    /* p1 = L' (M0^{-T} mt); p2 = L' (M0^{-T} S qt); mm = L' (M0^{-T} (h + S t bq) + yb) */
+    for (int i = 0; i < N; i++) tmp[i] = mt[i];
+    det_csolvet(N, M, piv, tmp);
+    for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->p1[k] = s; }
+    for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], qt[j])); tmp[i] = s; }
+    det_csolvet(N, M, piv, tmp);
+    for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->p2[k] = s; }
+    for (int i = 0; i < N; i++) {
+        tmp[i] = h[i];
+        if (den) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cscale(bq[j], S[i + j * N])); tmp[i] = cadd(tmp[i], cmul(t, s)); }
+    }
+    det_csolvet(N, M, piv, tmp);
+    for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], caddr(tmp[i], yb[i]))); fx->mt[k] = s; }
+    memcpy(fx->H, Hm, (size_t) r * r * sizeof(cdouble));
+    if (wk != wb) free(wk);
+    return 0;
+}
+
 int det_mgfparts(det_work *W, double c, cdouble t, cdouble *thp, cdouble *ld, cdouble *mu, det_fixt *fx)
 {
     const det_model *Mo = W->Mo;
@@ -277,58 +341,8 @@ int det_mgfparts(det_work *W, double c, cdouble t, cdouble *thp, cdouble *ld, cd
     *ld = cadd(caddr(th, c), det_clogdet(N, W->M, odd));
     hmat(W, W->S);
     if (Mo->start == 1 && fx) {
-        /* the fixed start (fixparts): with Q0 = t B + gamma E11, mt = h + yb, v0 = Q0 (h - yb), qt = -2 Q0 yb */
         cdouble ga = cscale(0.5, caddr(th, c));
-        const double *B = Mo->B, *yb = Mo->yb, *L = Mo->L, *Dv = Mo->Dv;
-        const cdouble *S = W->S, *h = W->h;
-        cdouble *mt = W->v1, *v0 = W->v2, *qt = W->v3, *tmp = W->v4;
-        /* (v1 is reused by hmat: H is complete here) */
-        for (int i = 0; i < N; i++) {
-            cdouble q0hy = DZERO, q0y = DZERO;
-            for (int j = 0; j < N; j++) {
-                cdouble qij = cscale(B[i + j * N], t);
-                if (i == 0 && j == 0) qij = cadd(qij, ga);
-                q0hy = cadd(q0hy, cmul(qij, caddr(h[j], -yb[j])));
-                q0y = cadd(q0y, cscale(yb[j], qij));
-            }
-            v0[i] = q0hy; qt[i] = cscale(-2, q0y);
-        }
-        for (int i = 0; i < N; i++) mt[i] = caddr(h[i], yb[i]);
-        /* cf = -gamma + yb' Q0 yb - (yb' qt)/2 ... computed as in Julia: yb' (Q0 yb) = -(yb' qt)/2 */
-        cdouble yqy = DZERO; for (int i = 0; i < N; i++) yqy = cadd(yqy, cscale(yb[i], qt[i]));
-        yqy = cscale(-0.5, yqy);
-        cdouble *a0 = W->X, *aq = W->X + N;          /* (X is free once H is formed; it has N r >= N entries, and 2N where r >= 2) */
-        cdouble a0b[64], aqb[64];
-        if (r < 2) { a0 = N <= 64 ? a0b : malloc(N * sizeof(cdouble)); aq = N <= 64 ? aqb : malloc(N * sizeof(cdouble)); }
-        for (int i = 0; i < N; i++) { a0[i] = v0[i]; aq[i] = qt[i]; }
-        det_csolve(N, W->M, W->piv, a0); det_csolve(N, W->M, W->piv, aq);
-        cdouble mta0 = DZERO, qsaq = DZERO;
-        for (int i = 0; i < N; i++) mta0 = cadd(mta0, cmul(mt[i], a0[i]));
-        /* S aq into tmp, qt' S aq */
-        for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], aq[j])); tmp[i] = s; }
-        for (int i = 0; i < N; i++) qsaq = cadd(qsaq, cmul(qt[i], tmp[i]));
-        fx->cf = cadd(cadd(cneg(ga), yqy), cadd(mta0, cscale(0.5, qsaq)));
-        /* w2 = Dv .* (L' (S aq)) */
-        for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->w2[k] = cscale(Dv[k], s); }
-        /* w1 = 2 Dv .* (L' (S a0)) + Dv .* (L' mt) */
-        for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], a0[j])); tmp[i] = s; }
-        for (int k = 0; k < r; k++) {
-            cdouble s1 = DZERO, s2 = DZERO;
-            for (int i = 0; i < N; i++) { s1 = cadd(s1, cscale(L[i + (size_t) k * N], tmp[i])); s2 = cadd(s2, cscale(L[i + (size_t) k * N], mt[i])); }
-            fx->w1[k] = cadd(cscale(2 * Dv[k], s1), cscale(Dv[k], s2));
-        }
-        /* p1 = L' (M0^{-T} mt); p2 = L' (M0^{-T} S qt); mm = L' (M0^{-T} h + yb) */
-        for (int i = 0; i < N; i++) tmp[i] = mt[i];
-        det_csolvet(N, W->M, W->piv, tmp);
-        for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->p1[k] = s; }
-        for (int i = 0; i < N; i++) { cdouble s = DZERO; for (int j = 0; j < N; j++) s = cadd(s, cmul(S[i + j * N], qt[j])); tmp[i] = s; }
-        det_csolvet(N, W->M, W->piv, tmp);
-        for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], tmp[i])); fx->p2[k] = s; }
-        for (int i = 0; i < N; i++) tmp[i] = h[i];
-        det_csolvet(N, W->M, W->piv, tmp);
-        for (int k = 0; k < r; k++) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(L[i + (size_t) k * N], caddr(tmp[i], yb[i]))); fx->mt[k] = s; }
-        if (r < 2 && N > 64) { free(a0); free(aq); }
-        memcpy(fx->H, W->Hm, (size_t) r * r * sizeof(cdouble));
+        if (fixdata(N, r, W->S, W->h, Mo->B, t, 1, &ga, W->M, W->piv, ga, Mo->L, Mo->Dv, Mo->yb, Mo->bq, Mo->cq, W->Hm, fx)) return 1;
     }
     return det_ceigvals(r, W->Hm, mu);
 }
@@ -534,7 +548,8 @@ int det_eigtop_k(const det_prep *P, int m, double (*kern)(double r, double u, co
 }
 /* eigtop_q: the eigenvalues of C^{1/2} (W + Lambda' B Lambda) C^{1/2}, here those of R' Q R with C = R R' (pivoted Cholesky;
  * the same nonzero eigenvalues as C Q); C the covariance of X = (J at the nodes, J(1), J(lambda_i)) by the kernel kern
- * (det_eigtop_qk: the volatility model's, vol_kernel; det_eigtop_q: the Ornstein-Uhlenbeck one, zero start) */
+ * (det_eigtop_qk: the volatility model's, vol_kernel; det_eigtop_q: the Ornstein-Uhlenbeck one); with a normal start of
+ * variance v0 J(0) is one more point, whose functional is the last of B */
 typedef struct { int M, rk; const double *R, *Q; double *tmp1, *tmp2; } q_op;
 static void q_apply(int nb, const double *X, double *Y, void *v)
 {
@@ -547,26 +562,28 @@ static void q_apply(int nb, const double *X, double *Y, void *v)
         for (int k = 0; k < rk; k++) { double s = 0; for (int i = 0; i < M; i++) s += o->R[i + (size_t) k * M] * o->tmp2[i]; y[k] = s; }
     }
 }
-int det_eigtop_q(const det_prep *P, double c, int m, double *l1, double *l2)
+int det_eigtop_q(const det_prep *P, double c, int m, const double *B, double v0, double *l1, double *l2)
 {
-    ou_ctx o = {c, 0.0};
-    return det_eigtop_qk(P, m, ou_kern, &o, l1, l2);
+    ou_ctx o = {c, v0};
+    return det_eigtop_qk(P, m, ou_kern, &o, B, v0, l1, l2);
 }
-int det_eigtop_qk(const det_prep *P, int m, double (*kern)(double r, double u, const void *ctx), const void *ctx, double *l1, double *l2)
+int det_eigtop_qk(const det_prep *P, int m, double (*kern)(double r, double u, const void *ctx), const void *ctx, const double *B, double v0, double *l1, double *l2)
 {
     double *rs, *ws; int *pj; int n = nystrom_nodes(P, m, &rs, &ws, &pj);
-    int nj = P->nj, N = P->N, M = n + 1 + nj, d1 = P->gdeg + 1;
+    int nj = P->nj, st = v0 > 0, N = P->N + st, M = n + 1 + nj + st, d1 = P->gdeg + 1;
     double *pts = malloc(M * sizeof(double));
     memcpy(pts, rs, n * sizeof(double)); pts[n] = 1.0; for (int i = 0; i < nj; i++) pts[n + 1 + i] = P->jl[i];
+    if (st) pts[M - 1] = 0.0;
     double *C = malloc((size_t) M * M * sizeof(double)), *Lam = calloc((size_t) N * M, sizeof(double));
     if (!C || !Lam) { free(rs); free(ws); free(pj); free(pts); free(C); free(Lam); return 1; }
     for (int j = 0; j < M; j++) for (int i = j; i < M; i++) { double v = kern(pts[i], pts[j], ctx); C[i + (size_t) j * M] = C[j + (size_t) i * M] = v; }
     Lam[0 + (size_t) n * N] = 1;
+    if (st) Lam[(N - 1) + (size_t) (M - 1) * N] = 1;
     for (int i = 0; i < nj; i++) Lam[(1 + i) + (size_t) (n + 1 + i) * N] = 1;
     for (int i = 0; i < P->p; i++) for (int q = 0; q < n; q++) Lam[(1 + nj + i) + (size_t) q * N] = ws[q] * evalpoly(rs[q] - P->off[pj[q]], P->g + ((size_t) pj[q] * P->p + i) * d1, d1);
     /* Q = Lam' B Lam + diag(ws) */
     double *BL = malloc((size_t) N * M * sizeof(double)), *Q = malloc((size_t) M * M * sizeof(double));
-    for (int j = 0; j < M; j++) for (int i = 0; i < N; i++) { double s = 0; for (int k = 0; k < N; k++) s += P->B[i + k * N] * Lam[k + (size_t) j * N]; BL[i + (size_t) j * N] = s; }
+    for (int j = 0; j < M; j++) for (int i = 0; i < N; i++) { double s = 0; for (int k = 0; k < N; k++) s += B[i + k * N] * Lam[k + (size_t) j * N]; BL[i + (size_t) j * N] = s; }
     for (int j = 0; j < M; j++) for (int i = 0; i < M; i++) { double s = 0; for (int k = 0; k < N; k++) s += Lam[k + (size_t) i * N] * BL[k + (size_t) j * N]; Q[i + (size_t) j * M] = s; }
     for (int q = 0; q < n; q++) Q[q + (size_t) q * M] += ws[q];
     for (int j = 0; j < M; j++) for (int i = j + 1; i < M; i++) { double v = (Q[i + (size_t) j * M] + Q[j + (size_t) i * M]) / 2; Q[i + (size_t) j * M] = Q[j + (size_t) i * M] = v; }
@@ -626,7 +643,7 @@ int det_tstar(const det_model *Mo, double c, double *tsout, int *mult, char *err
     /* (eigtop projects J orthogonally off the span of the design; the V of GLS detrending and of the LM statistic (kind 3)
      * is no such norm, and eigtop_q takes its quadratic form: with eigtop the LM statistic's t_* came out up to 2.3 times
      * too large, above the unit root beyond twice the edge, where the path then failed) */
-    int rc = isnan(P->cbar) && P->kind != 3 ? det_eigtop(P, c, DET_NYSTROM_M, Mo->start == 2, &l1, &l2) : det_eigtop_q(P, c, 48, &l1, &l2);
+    int rc = isnan(P->cbar) && P->kind != 3 ? det_eigtop(P, c, DET_NYSTROM_M, Mo->start == 2, &l1, &l2) : det_eigtop_q(P, c, 48, Mo->B, Mo->start == 2 ? -1 / (2 * c) : 0.0, &l1, &l2);
     if (rc) { snprintf(err, errlen, "t_*: the Nystrom estimate failed"); return 1; }
     double te = 1 / (2 * l1), grid[81], vals[81];
     for (int i = 0; i < 81; i++) grid[i] = 0.98 * te + (1.02 * te - 0.98 * te) * i / 80;
@@ -689,7 +706,9 @@ done:
  * theta_j of the pieces, the tilt Gamma, the transform and t_*.  GLS detrending and the statistic that detrends first change
  * the matrices A and B alone (those of the prepared design on the refined partition); a normal start, J(0) centred normal
  * with variance v0 and independent of W, joins the functionals: with h the mean of ell under the tilted process started at
- * one, the covariance of (ell, J(0)) is [Sigma + v0 h h', v0 h; v0 h', v0], and Gamma gains -g_1 at the start
+ * one, the covariance of (ell, J(0)) is [Sigma + v0 h h', v0 h; v0 h', v0], and Gamma gains -g_1 at the start.  A fixed start
+ * J(0) = g0 shifts the mean by g0 h: its data are those of the engine's fixed start (fixdata) at the tilt t B + Gamma and with
+ * g_1 in place of gamma
  * ===================================================================================================================== */
 int det_vwork_init(det_vwork *W, const det_vmodel *VM, void *buf, size_t bytes)
 {
@@ -868,7 +887,7 @@ static void vol_buildM(det_vwork *W, cdouble s, cdouble t)
     for (int i = 0; i < N * N; i++) M[i] = cscale(-2, M[i]);
     for (int i = 0; i < N; i++) M[i + i * N] = caddr(M[i + i * N], 1);
 }
-int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu)
+int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu, det_fixt *fx)
 {
     const det_vmodel *VM = W->VM;
     int N = VM->N, r = VM->r, odd;
@@ -890,6 +909,11 @@ int det_vol_parts(det_vwork *W, cdouble t, cdouble *ld, cdouble *mu)
             cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cscale(VM->Lx[i + (size_t) k * N], W->v1[i]));
             W->Hm[k + l * r] = cscale(2 * VM->Dv[k], s);
         }
+    }
+    if (VM->start == 1 && fx) {
+        vol_start(W);
+        cdouble g1 = cdivr(caddr(W->th[0], VM->c[0]), 2 * VM->om2[0]);
+        if (fixdata(N, r, S, W->h, VM->B, t, N, W->gam, W->M, W->piv, g1, VM->Lx, VM->Dv, VM->yb, VM->bq, VM->mr->Mo.cq, W->Hm, fx)) return 1;
     }
     return det_ceigvals(r, W->Hm, mu);
 }
@@ -933,7 +957,7 @@ typedef struct { const det_vmodel *VM; const double *t; double *f; det_status st
 static double vfval(det_vwork *W, double t, det_status *st)
 {
     cdouble ld, mu[64];
-    if (det_vol_parts(W, CPX(t, 0), &ld, mu) && st) det_fail(st, "the eigenvalues of the reciprocal roots did not converge at t = %g", t);
+    if (det_vol_parts(W, CPX(t, 0), &ld, mu, NULL) && st) det_fail(st, "the eigenvalues of the reciprocal roots did not converge at t = %g", t);
     return creal(cexp(ld));
 }
 static void vgrid_body(int j, void *v)
@@ -957,7 +981,7 @@ int det_vol_tstar(const det_vmodel *VM, double *tsout, int *mult, char *err, siz
     Cb[0] = 0; for (int j = 0; j < VM->np; j++) Cb[j + 1] = Cb[j] + VM->c[j] * VM->L[j];
     vk_ctx kc = {VM, Cb, VM->start == 2 ? VM->v0 : 0.0};
     double l1, l2;
-    int rc = isnan(VM->P->cbar) ? det_eigtop_k(VM->P, DET_NYSTROM_M, vol_kern, &kc, &l1, &l2) : det_eigtop_qk(VM->P, DET_NYSTROM_M, vol_kern, &kc, &l1, &l2);
+    int rc = isnan(VM->P->cbar) ? det_eigtop_k(VM->P, DET_NYSTROM_M, vol_kern, &kc, &l1, &l2) : det_eigtop_qk(VM->P, DET_NYSTROM_M, vol_kern, &kc, VM->mr->Mo.B, kc.v0, &l1, &l2);
     free(Cb);
     if (rc) { snprintf(err, errlen, "t_*: the Nystrom estimate failed"); return 1; }
     double te = 1 / (2 * l1), grid[81], vals[81];

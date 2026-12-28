@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.7.0
+
+The C engine is that of dflimit-matlab at 1505ceb. Every call written for 0.6.0 returns what it returned; the calls
+listed here as new were refused before.
+
+### GLS detrending with a stationary start (27 December 2026)
+
+- `gls=cbar` together with `start="stationary"` (c < 0): the limit of the DF-GLS t-ratio when the initial observation is
+  drawn from the stationary law, in the two cases of the proposition on GLS detrending of the lead paper. If the span of
+  the trend functions contains a continuous function delta_0 that is one at the origin (an intercept is the main
+  instance), the limit is that of the zero start at the path J - J(0) delta_0, and the numerator keeps rank one. For
+  trend functions that vanish at the origin the path is J itself and the numerator, {J_g(1)^2 - J(0)^2 - 1}/2, has rank
+  two with one root of each sign. The t-ratio's functions take it (`ltratio_cdf`, `ltratio_pdf`, `ltratio_icdf`,
+  `ltratio_mom`, `dist_cdf`, `dist_pdf`, `dist_quantile`, `dist_moments`), and so do the functions of the same pair: the
+  coefficient statistic (`coef_cdf`, `coef_pdf`, `coef_icdf`, `coef_quantile`, `coef_cdf_gp`), the linear form and the law
+  of the denominator (`lin_cdf`, `v_cdf`, `ltratio_lincdf`), MZ_alpha and MSB (`mza_cdf`, `msb_cdf` and their quantiles,
+  which have the new keywords `start` and `gamma0`).
+- With an intercept critical values and p-values at the unit root do not change; the local power does. At the 5% point
+  with an intercept and cbar = -7 the power at c = -10 is 0.430 with a stationary start and 0.758 with a zero start.
+- Refused with `gls` and a start that is not zero: a design with a level that is present only before a break (its trend
+  functions do not vanish at the origin, but the continuous ones in their span do; not derived). The point-optimal
+  functions (`pt_cdf`, `pt_pdf`, `pt_quantile`, `pt_power`, `pt_envelope`) have the keywords `start` and `gamma0` and name
+  their restriction to the zero start when they are called with another one, but for `weight_first` (below).
+
+### The stationary start for every statistic, with and without regimes (27 December 2026)
+
+- `start="stationary"` for the statistic that detrends first (`detrend_first`), with and without a variance path, and
+  for GLS detrending (`gls`) with a variance path (`vol`), where it is the stationary start of the first regime. The
+  start enters the numerator of the statistic that detrends first as it does in the one-step regression, with that statistic's own
+  matrix (the corollary on a normal start of the lead paper).
+
+### The fixed start for every statistic, with and without regimes (27 December 2026)
+
+- `start="fixed"` with `gamma0` (`g0` in the functions `ltratio_*`) for the statistic that detrends first and with GLS
+  detrending (the lemma on the start in U_d and the proposition on a fixed start under GLS detrending in the lead paper's
+  supplement). For the statistic that detrends first the engine's fixed start applies with that statistic's matrix. Under
+  GLS detrending, with a continuous function of the span that is one at the origin
+  the start is in the denominator as well, and the exponent of the transform gains two terms linear in t; for trend
+  functions that vanish at the origin it is in the numerator alone. With an intercept critical values at the unit root do
+  not depend on the start.
+- GLS detrending with a fixed start and trend functions that do not vanish at the origin takes |c gamma0| (int
+  delta_0^2)^{1/2} (|c gamma0| for an intercept; with regimes over omega_1) up to 200, and up to 50 with c0 not zero (a
+  `ValueError` beyond), and the t-ratio's functions return NaN with a `RuntimeWarning` where a guard of the formula trips.
+- A fixed start under regimes (`vol`) for each of the three statistics, by the formula along parabolas (refused before).
+  There is no second evaluation: `verified=True` raises a `ValueError`. The largest |c| times |gamma0|/omega_1 may be at
+  most 500, and where a guard of the formula trips the value is NaN, with a `RuntimeWarning`.
+
+### GLS detrending with the first observation weighted (27 December 2026)
+
+- `weight_first(D)` in place of D, together with `gls=cbar`, weights the first observation of the regression of GLS
+  detrending by (1 - abar^2)^{1/2}, as under a stationary start (Elliott, G. (1999), "Efficient tests for a unit root when
+  the initial observation is drawn from its unconditional distribution", International Economic Review 40, 767-783),
+  instead of one: `ltratio_cdf(x, weight_first(trend(0)), c, gls=-10, start="stationary")`. It takes any design, also a
+  level that is present only before a break, with a zero and with the stationary start, and with regimes; a fixed start is
+  refused, and so are `weight_first(detrend_first(D))` and `detrend_first(weight_first(D))`. The GLS statistic with weight
+  one is unchanged. The property `weighted` of a `Design` marks it.
+- The point-optimal functions take `weight_first(D)` as well: the test of Elliott (1999), whose power at c = cbar,
+  `pt_envelope(weight_first(D), cs, start="stationary")` (also `power_envelope`), is the Gaussian power envelope under a
+  stationary start, for every design with an intercept. Without an intercept it is refused (the law at the unit root would
+  depend on the first observation), as is a fixed start.
+
+### Tests and messages
+
+- `tests/test_starts.py` with `tests/ref/start_ref.txt`, a subset of the reference values of the C engine's own test,
+  written by `tools/start-ref.py`. Three calls of `tests/test_extensions.py` that had to fail are computed now.
+- The errors of the general engine name the design and the options in the words of the Python functions.
+
 ## 0.6.0 (2026-12-20)
 
 ### A fixed start with two breaks or more: wrong values without a warning (19 December 2026)

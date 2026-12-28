@@ -1,8 +1,9 @@
 /* dfl_det_design.c: the deterministic terms of the general engine and their preparation (a port of DFDet.jl): the
- * designs (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first), their Gram matrices, the prepared design
- * of the one-step regression and of GLS detrending (prep, prep_gls: the orthonormal basis of the span of the regressors
- * and their derivatives, the matrices A and B of the quadratic forms of numerator and denominator in the Gaussian
- * vector ell), the model with its start (model, fixed_shift), and the cache of prepared designs. */
+ * designs (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first, weight_first), their Gram matrices, the
+ * prepared design of the one-step regression and of GLS detrending (prep, prep_gls: the orthonormal basis of the span of
+ * the regressors and their derivatives, the matrices A and B of the quadratic forms of numerator and denominator in the
+ * Gaussian vector ell), the model with its start (model, fixed_shift, model_gls_stat, model_gls_fixed,
+ * model_gls_weighted), and the cache of prepared designs. */
 #include "dfl_det_int.h"
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -75,8 +76,22 @@ int dfl_design_perron(char model, int q, const double *lam0, dfl_design *D, char
 
 int dfl_design_detrend_first(const dfl_design *D, dfl_design *out, char *err, size_t errlen)
 {
+    if (D->first == 2) {
+        snprintf(err, errlen, "detrend_first(D): D is a design of weight_first, whose weight belongs to the regression of GLS detrending; the statistic that detrends first has no such regression");
+        return 1;
+    }
     if (dfl_design_copy(D, out)) { snprintf(err, errlen, "out of memory"); return 1; }
     out->first = 1;
+    return 0;
+}
+const char *DET_FIRST_GLS_MSG = "GLS detrending (gls = cbar) detrends first already: use the design itself, not detrend_first(D), with gls";
+const char *DET_WEIGHT_GLS_MSG = "weight_first(D) weights the first observation of the regression of GLS detrending: give gls = cbar with it";
+const char *DET_WEIGHT_FIXED_MSG = "GLS detrending with the first observation weighted (weight_first): a fixed start that is not zero is not implemented (its limit is not derived); start zero and stationary are";
+int dfl_design_weight_first(const dfl_design *D, dfl_design *out, char *err, size_t errlen)
+{
+    if (D->first == 1) { snprintf(err, errlen, "%s", DET_FIRST_GLS_MSG); return 1; }
+    if (dfl_design_copy(D, out)) { snprintf(err, errlen, "out of memory"); return 1; }
+    out->first = 2;
     return 0;
 }
 
@@ -468,9 +483,10 @@ void det_prep_rank1(det_prep *P, double a11)
     P->r = 1; P->rp = a11 > 0; P->rm = a11 < 0; P->b = calloc(1, sizeof(double));
 }
 
-/* prep: the one-step regression (or, with D->first, the statistic that detrends first) */
+/* prep: the one-step regression (or, with D->first = 1, the statistic that detrends first) */
 static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errlen)
 {
+    if (D->first == 2) { snprintf(err, errlen, "%s", DET_WEIGHT_GLS_MSG); return 1; }
     int K = D->K, np = D->np, d1 = D->deg + 1;
     det_prep *P = det_prep_new(D);
     double *jl = malloc(np * sizeof(double)), *Dl = malloc((size_t) np * imax(K, 1) * sizeof(double));
@@ -523,7 +539,7 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
         double sn = 0, sd = 0; for (int a = 0; a < K; a++) { sn += PM(k, a) * Phi[(K + a) + (size_t) l * 2 * K]; sd += PM(k, a) * Phi[a + (size_t) l * 2 * K]; }
         Mn[k + l * p] = sn; Md[k + l * p] = sd;
     }
-    if (D->first) {
+    if (D->first == 1) {
         for (int k = 0; k < p; k++) for (int l = 0; l < p; l++) { double s = 0; for (int m = 0; m < p; m++) s += Mn[k + m * p] * Md[m + l * p]; M[k + l * p] = s; }
     } else memcpy(M, Mn, (size_t) p * p * sizeof(double));
     for (int k = 0; k < p; k++) for (int l = 0; l < p; l++) A[(iz + k) + (iz + l) * N] = 0.5 * (M[k + l * p] + M[l + k * p]);
@@ -540,8 +556,8 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
     return 0;
 }
 
-static const char *FIRST_GLS_MSG = "GLS detrending (gls = cbar) detrends first already: use the design itself, not detrend_first(D), with gls";
-/* the directions b with d(0)' b = 0 and Delta_i' b = 0 (GLS detrending, the point-optimal and the LM statistic): k and Z */
+/* the directions b with d(0)' b = 0 (not with the first observation weighted, D->first = 2) and Delta_i' b = 0 (GLS
+ * detrending, the point-optimal and the LM statistic): k and Z */
 int det_gls_directions(const dfl_design *D, double **Zout)
 {
     int K = D->K;
@@ -551,7 +567,7 @@ int det_gls_directions(const dfl_design *D, double **Zout)
     double *Mr = malloc((size_t) m * imax(K, 1) * sizeof(double)), *d0 = malloc(imax(K, 1) * sizeof(double));
     det_dval(D, 0.0, d0);
     double mx = 0;
-    for (int a = 0; a < K; a++) { Mr[0 + a * m] = d0[a]; for (int i = 0; i < nj; i++) Mr[(1 + i) + a * m] = Dl[(size_t) i * K + a]; }
+    for (int a = 0; a < K; a++) { Mr[0 + a * m] = D->first == 2 ? 0.0 : d0[a]; for (int i = 0; i < nj; i++) Mr[(1 + i) + a * m] = Dl[(size_t) i * K + a]; }
     for (int i = 0; i < m * K; i++) mx = dmax(mx, fabs(Mr[i]));
     double *Z = malloc((size_t) imax(K * K, 1) * sizeof(double));
     int k = K > 0 ? det_nullspace(m, K, Mr, 1e-10 * dmax(1.0, mx), Z) : 0;
@@ -578,24 +594,36 @@ void det_evblk(const dfl_design *D, int k, const double *Cs, int j, double r, do
     for (int i = 0; i < k; i++) out[i] = evalpoly(r - poff(D, j), Cs + ((size_t) j * k + i) * d1, d1);
 }
 
-/* prep_gls: the design GLS-detrended at cbar < 0 */
-static int prep_gls(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
+/* the directions, the functions and the matrix H of GLS detrending (gls_parts of DFDet.jl; dfl_det_int.h) */
+void det_gls_free(det_gls *q)
 {
+    free(q->Cd1); free(q->g); free(q->jl); free(q->H); free(q->hx); free(q->Psi); free(q->Phid); free(q->Gd); free(q->delta1); free(q->delta0);
+    memset(q, 0, sizeof *q);
+}
+int det_gls_make(const dfl_design *D, double cbar, det_gls *q, char *err, size_t errlen)
+{
+    memset(q, 0, sizeof *q);
     if (!(cbar < 0 && isfinite(cbar))) { snprintf(err, errlen, "GLS detrending needs cbar < 0 (a finite number)"); return 1; }
-    if (D->first) { snprintf(err, errlen, "%s", FIRST_GLS_MSG); return 1; }
+    if (D->first == 1) { snprintf(err, errlen, "%s", DET_FIRST_GLS_MSG); return 1; }
     int np = D->np, d1 = D->deg + 1;
-    det_prep *P = det_prep_new(D); P->cbar = cbar; P->kind = 1;
+    q->weighted = D->first == 2; q->N = 1;
     double *Z; int k = det_gls_directions(D, &Z);
-    if (k == 0) { free(Z); det_prep_rank1(P, 0.5); *out = P; return 0; }
+    q->k = k;
+    if (k == 0) { free(Z); return 0; }
     double *Cd = malloc((size_t) np * d1 * k * sizeof(double)), *Cd1 = malloc((size_t) np * d1 * k * sizeof(double)), *Cd2 = malloc((size_t) np * d1 * k * sizeof(double));
     det_delta_blocks(D, k, Z, Cd, Cd1, Cd2);
     double *T = malloc((size_t) np * d1 * k * sizeof(double));
     for (size_t i = 0; i < (size_t) np * d1 * k; i++) T[i] = Cd1[i] - cbar * Cd[i];
     double *Psi = malloc((size_t) k * k * sizeof(double)), *Gd = malloc((size_t) k * k * sizeof(double));
     det_gram(np, D->deg, k, T, D->br, D->loc, Psi); det_gram(np, D->deg, k, Cd, D->br, D->loc, Gd);
-    double *psi1 = malloc(k * sizeof(double)), *delta1 = malloc(k * sizeof(double)), *e1 = malloc(k * sizeof(double)), *e2 = malloc(k * sizeof(double));
+    double *psi1 = malloc(k * sizeof(double)), *delta1 = malloc(k * sizeof(double)), *delta0 = malloc(k * sizeof(double)), *hx = malloc(k * sizeof(double)),
+           *e1 = malloc(k * sizeof(double)), *e2 = malloc(k * sizeof(double));
     det_evblk(D, k, Cd1, np - 1, 1.0, e1); det_evblk(D, k, Cd, np - 1, 1.0, delta1);
     for (int i = 0; i < k; i++) psi1[i] = e1[i] - cbar * delta1[i];
+    det_evblk(D, k, Cd1, 0, 0.0, e1); det_evblk(D, k, Cd, 0, 0.0, delta0);
+    for (int i = 0; i < k; i++) hx[i] = -(e1[i] + cbar * delta0[i]);
+    /* the first observation weighted by (1 - abar^2)^{1/2} is of the order of the others together */
+    if (q->weighted) for (int a = 0; a < k; a++) for (int b = 0; b < k; b++) Psi[a + (size_t) b * k] -= 2 * cbar * (delta0[a] * delta0[b]);
     /* the jumps of delta' (slope breaks); delta itself is continuous */
     double *jl = malloc(np * sizeof(double)), *vs = malloc((size_t) np * k * sizeof(double));
     int nj = 0, rc = 0;
@@ -626,40 +654,72 @@ static int prep_gls(const dfl_design *D, double cbar, det_prep **out, char *err,
     }
     if (!rc) {
         int N = 1 + nj + p, iz = 1 + nj;
-        /* H (k x N), PiH = Psi \ H, av = e_1 - H' Psi^{-1} delta(1), A = av av'/2 */
-        double *H = calloc((size_t) k * N, sizeof(double));
+        double *H = calloc((size_t) k * N, sizeof(double)), *Phid = malloc((size_t) k * imax(p, 1) * sizeof(double));
         for (int a = 0; a < k; a++) {
             H[a] = psi1[a];
             for (int i = 0; i < nj; i++) H[a + (size_t) (1 + i) * k] = -vs[(size_t) i * k + a];
-            for (int l = 0; l < p; l++) H[a + (size_t) (iz + l) * k] = -(Phi[(k + a) + (size_t) l * 2 * k] - cbar * cbar * Phi[a + (size_t) l * 2 * k]);
+            for (int l = 0; l < p; l++) {
+                Phid[a + (size_t) l * k] = Phi[a + (size_t) l * 2 * k];
+                H[a + (size_t) (iz + l) * k] = -(Phi[(k + a) + (size_t) l * 2 * k] - cbar * cbar * Phi[a + (size_t) l * 2 * k]);
+            }
         }
-        double *PiH = malloc((size_t) k * N * sizeof(double)); memcpy(PiH, H, (size_t) k * N * sizeof(double));
-        det_rsolve(k, Psi, N, PiH);
-        double *pd = malloc(k * sizeof(double)); memcpy(pd, delta1, k * sizeof(double)); det_rsolve(k, Psi, 1, pd);
-        double *av = calloc(N, sizeof(double)); av[0] = 1;
-        for (int c = 0; c < N; c++) { double s = 0; for (int a = 0; a < k; a++) s += H[a + (size_t) c * k] * pd[a]; av[c] -= s; }
-        double *A = malloc((size_t) N * N * sizeof(double)), *B = calloc((size_t) N * N, sizeof(double));
-        for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) A[i + (size_t) j * N] = av[i] * av[j] / 2;
-        /* B = -(H' Psi^{-1} Phid S + S' Phid' PiH) + PiH' Gd PiH, S the z block */
-        double *PS = calloc((size_t) k * N, sizeof(double));      /* Phid S: k x N, zero but for the z block */
-        for (int a = 0; a < k; a++) for (int l = 0; l < p; l++) PS[a + (size_t) (iz + l) * k] = Phi[a + (size_t) l * 2 * k];
-        det_rsolve(k, Psi, N, PS);                                 /* Psi \ (Phid S) */
-        for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
-            double s1 = 0, s2 = 0, s3 = 0;
-            for (int a = 0; a < k; a++) s1 += H[a + (size_t) i * k] * PS[a + (size_t) j * k];
-            if (i >= iz) for (int a = 0; a < k; a++) s2 += Phi[a + (size_t) (i - iz) * 2 * k] * PiH[a + (size_t) j * k];
-            for (int a = 0; a < k; a++) { double t = 0; for (int b = 0; b < k; b++) t += Gd[a + b * k] * PiH[b + (size_t) j * k]; s3 += PiH[a + (size_t) i * k] * t; }
-            B[i + (size_t) j * N] = -(s1 + s2) + s3;
-        }
-        for (int i = 0; i < N; i++) for (int j = i + 1; j < N; j++) { double m = (B[i + (size_t) j * N] + B[j + (size_t) i * N]) / 2; B[i + (size_t) j * N] = B[j + (size_t) i * N] = m; }
-        P->K = k; P->p = p; P->nj = nj; P->N = N; P->g = g;
-        P->jl = malloc(imax(nj, 1) * sizeof(double)); memcpy(P->jl, jl, nj * sizeof(double));
-        P->A = A; P->B = B; P->b = calloc(N, sizeof(double));
-        det_keep_eig(N, A, &P->Dv, &P->L, &P->r, &P->rp, &P->rm);
-        free(H); free(PiH); free(pd); free(av); free(PS);
-    } else free(g);
-    free(Phi); free(F); free(Z); free(Cd); free(Cd1); free(Cd2); free(T); free(Psi); free(Gd); free(psi1); free(delta1); free(e1); free(e2); free(jl); free(vs);
-    if (rc) { det_prep_free(P); return 1; }
+        q->p = p; q->nj = nj; q->N = N; q->H = H; q->Phid = Phid;
+    }
+    q->g = g; q->jl = jl; q->Psi = Psi; q->Gd = Gd; q->delta1 = delta1; q->delta0 = delta0; q->hx = hx; q->Cd1 = Cd1;
+    free(Phi); free(F); free(Z); free(Cd); free(Cd2); free(T); free(psi1); free(e1); free(e2); free(vs);
+    if (rc) det_gls_free(q);
+    return rc;
+}
+/* the matrices A = (a_1 a_1' - a_0 a_0')/2 (a0 NULL: a_1 a_1'/2), a_1 = e_1 - H' Psi^{-1} delta(1), and B = -(H' Psi^{-1}
+ * Phi_d S + S' Phi_d' Psi^{-1} H) + H' Psi^{-1} G_d Psi^{-1} H, S the z block, for eta = H ell with H of N columns (gls_AB) */
+static void gls_AB(const det_gls *q, int N, const double *H, const double *a0, double **Aout, double **Bout)
+{
+    int k = q->k, p = q->p, iz = 1 + q->nj;
+    const double *Gd = q->Gd, *Phid = q->Phid;
+    double *PiH = malloc((size_t) k * N * sizeof(double)); memcpy(PiH, H, (size_t) k * N * sizeof(double));
+    det_rsolve(k, q->Psi, N, PiH);
+    double *pd = malloc(k * sizeof(double)); memcpy(pd, q->delta1, k * sizeof(double)); det_rsolve(k, q->Psi, 1, pd);
+    double *av = calloc(N, sizeof(double)); av[0] = 1;
+    for (int c = 0; c < N; c++) { double s = 0; for (int a = 0; a < k; a++) s += H[a + (size_t) c * k] * pd[a]; av[c] -= s; }
+    double *A = malloc((size_t) N * N * sizeof(double)), *B = calloc((size_t) N * N, sizeof(double));
+    for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) A[i + (size_t) j * N] = (a0 ? av[i] * av[j] - a0[i] * a0[j] : av[i] * av[j]) / 2;
+    double *PS = calloc((size_t) k * N, sizeof(double));      /* Phid S: k x N, zero but for the z block */
+    for (int a = 0; a < k; a++) for (int l = 0; l < p; l++) PS[a + (size_t) (iz + l) * k] = Phid[a + (size_t) l * k];
+    det_rsolve(k, q->Psi, N, PS);                              /* Psi \ (Phid S) */
+    for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
+        double s1 = 0, s2 = 0, s3 = 0;
+        for (int a = 0; a < k; a++) s1 += H[a + (size_t) i * k] * PS[a + (size_t) j * k];
+        if (i >= iz && i < iz + p) for (int a = 0; a < k; a++) s2 += Phid[a + (size_t) (i - iz) * k] * PiH[a + (size_t) j * k];
+        for (int a = 0; a < k; a++) { double t = 0; for (int b = 0; b < k; b++) t += Gd[a + b * k] * PiH[b + (size_t) j * k]; s3 += PiH[a + (size_t) i * k] * t; }
+        B[i + (size_t) j * N] = -(s1 + s2) + s3;
+    }
+    for (int i = 0; i < N; i++) for (int j = i + 1; j < N; j++) { double m = (B[i + (size_t) j * N] + B[j + (size_t) i * N]) / 2; B[i + (size_t) j * N] = B[j + (size_t) i * N] = m; }
+    free(PiH); free(pd); free(av); free(PS);
+    *Aout = A; *Bout = B;
+}
+/* prep_gls: the design GLS-detrended at cbar < 0 (with D->first = 2 the first observation weighted): the matrices of the
+ * zero start */
+static int prep_gls(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
+{
+    det_gls q;
+    if (det_gls_make(D, cbar, &q, err, errlen)) return 1;
+    det_prep *P = det_prep_new(D); P->cbar = cbar; P->kind = 1;
+    int k = q.k, N = q.N;
+    if (k == 0) { det_prep_rank1(P, 0.5); det_gls_free(&q); *out = P; return 0; }
+    double *a0 = NULL;
+    if (q.weighted) {
+        double *pd = malloc(k * sizeof(double)); memcpy(pd, q.delta0, k * sizeof(double)); det_rsolve(k, q.Psi, 1, pd);
+        a0 = malloc(N * sizeof(double));
+        for (int c = 0; c < N; c++) { double s = 0; for (int a = 0; a < k; a++) s += q.H[a + (size_t) c * k] * pd[a]; a0[c] = -s; }
+        free(pd);
+    }
+    gls_AB(&q, N, q.H, a0, &P->A, &P->B);
+    free(a0);
+    P->K = k; P->p = q.p; P->nj = q.nj; P->N = N; P->g = q.g; q.g = NULL;
+    P->jl = malloc(imax(q.nj, 1) * sizeof(double)); memcpy(P->jl, q.jl, q.nj * sizeof(double));
+    P->b = calloc(N, sizeof(double));
+    det_keep_eig(N, P->A, &P->Dv, &P->L, &P->r, &P->rp, &P->rm);
+    det_gls_free(&q);
     *out = P;
     return 0;
 }
@@ -691,17 +751,192 @@ unsigned long long det_design_key(const dfl_design *D, double cbar)
     return h;
 }
 
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* GLS detrending with a start that is not zero (the first observation with weight one) */
+static const char *GLS_ORIGIN_MSG = "GLS detrending (gls = cbar) with a start that is not zero: the limit is derived if the span of the trend functions contains a continuous function that is one at the origin (an intercept is the main instance) and for trend functions that vanish at the origin, but not for a level that is present only before a break (the trend functions do not vanish at the origin, every continuous function of their span does); the design is such a design";
+static dfl_design prep_design(const det_prep *P) { dfl_design D = {P->Kd, P->np, P->deg, P->br, P->C, P->loc, P->first}; return D; }
+/* How the trend functions of D meet a start, by their values at the origin (gls_origin): 1 a continuous function delta_0 of
+ * the span is one at the origin (its coefficients on the pieces in *Fout, np (deg + 1); the constant where the span contains
+ * it, otherwise b' d with b = v/|v|^2, v the projection of d(0) on the directions without a jump), 0 the trend functions
+ * vanish at the origin, 2 neither (a level present only before a break: the limit is not derived) */
+static int gls_origin(const dfl_design *D, double **Fout)
+{
+    int K = D->K, np = D->np, d1 = D->deg + 1, how = 1;
+    *Fout = NULL;
+    if (K == 0) return 0;
+    double *d0 = malloc(K * sizeof(double)), *Dl = malloc((size_t) np * K * sizeof(double));
+    det_dval(D, 0.0, d0);
+    int nj = jumps(D, K, D->C, NULL, Dl);
+    double tol = 1, nd = 0;
+    for (int a = 0; a < K; a++) { tol = dmax(tol, fabs(d0[a])); nd += d0[a] * d0[a]; }
+    for (int i = 0; i < nj * K; i++) tol = dmax(tol, fabs(Dl[i]));
+    tol *= 1e-10;
+    if (sqrt(nd) <= tol) { free(d0); free(Dl); return 0; }
+    double *F = calloc((size_t) np * d1, sizeof(double));
+    if (det_span_has_constant(D, 1e-9)) for (int j = 0; j < np; j++) F[(size_t) j * d1] = 1;
+    else {
+        double *Mr = malloc((size_t) imax(nj, 1) * K * sizeof(double)), *Z = calloc((size_t) K * K, sizeof(double)), *v = calloc(K, sizeof(double));
+        int k = K;
+        for (int i = 0; i < nj; i++) for (int a = 0; a < K; a++) Mr[i + (size_t) a * nj] = Dl[(size_t) i * K + a];
+        if (nj) k = det_nullspace(nj, K, Mr, tol, Z); else for (int a = 0; a < K; a++) Z[a + (size_t) a * K] = 1;
+        double vv = 0;
+        for (int i = 0; i < k; i++) { for (int a = 0; a < K; a++) v[i] += Z[a + (size_t) i * K] * d0[a]; vv += v[i] * v[i]; }
+        if (sqrt(vv) <= tol) how = 2;
+        else for (int a = 0; a < K; a++) {
+            double b = 0; for (int i = 0; i < k; i++) b += Z[a + (size_t) i * K] * v[i] / vv;
+            for (int j = 0; j < np; j++) for (int r = 0; r < d1; r++) F[(size_t) j * d1 + r] += dcol(D, j, a)[r] * b;
+        }
+        free(Mr); free(Z); free(v);
+    }
+    free(d0); free(Dl);
+    if (how == 1) *Fout = F; else free(F);
+    return how;
+}
+/* The prepared design P0 with the piecewise polynomial F (np (deg + 1) coefficients) in the span of its basis g, a new one
+ * that the model owns, and the coefficients s = int g F of F = s' g (with_function): where the residual F - g' int g F has a
+ * norm above 1e-9 times that of F it joins g, normalized, and A, B and L gain a zero row (and column) */
+static det_prep *with_function(const det_prep *P0, const double *F, double **sout)
+{
+    int np = P0->np, d1 = P0->gdeg + 1, p = P0->p, N0 = P0->N;
+    double *J = malloc((size_t) np * d1 * (p + 1) * sizeof(double)), *G = malloc((size_t) (p + 1) * (p + 1) * sizeof(double)),
+           *res = malloc((size_t) np * d1 * sizeof(double)), *s = calloc(p + 1, sizeof(double)), nr = 0;
+    for (int j = 0; j < np; j++) {
+        memcpy(J + (size_t) j * d1 * (p + 1), F + (size_t) j * d1, d1 * sizeof(double));
+        if (p) memcpy(J + ((size_t) j * (p + 1) + 1) * d1, P0->g + (size_t) j * d1 * p, (size_t) d1 * p * sizeof(double));
+    }
+    det_gram(np, P0->gdeg, p + 1, J, P0->br, P0->loc, G);
+    for (int i = 0; i < p; i++) s[i] = G[(size_t) (i + 1) * (p + 1)];
+    for (int j = 0; j < np; j++) for (int r = 0; r < d1; r++) {
+        double t = F[(size_t) j * d1 + r]; for (int i = 0; i < p; i++) t -= P0->g[((size_t) j * p + i) * d1 + r] * s[i];
+        res[(size_t) j * d1 + r] = t;
+    }
+    det_gram(np, P0->gdeg, 1, res, P0->br, P0->loc, &nr); nr = sqrt(dmax(nr, 0.0));
+    int more = nr > 1e-9 * sqrt(G[0]), q = p + more, N = N0 + more;
+    dfl_design D = prep_design(P0);
+    det_prep *P = det_prep_new(&D);
+    P->K = P0->K; P->p = q; P->nj = P0->nj; P->N = N; P->gdeg = P0->gdeg; P->cbar = P0->cbar; P->key = P0->key; P->kind = P0->kind; P->refs = 1;
+    P->g = malloc((size_t) imax(np * d1 * q, 1) * sizeof(double));
+    for (int j = 0; j < np; j++) {
+        double *gj = P->g + (size_t) j * d1 * q;
+        if (p) memcpy(gj, P0->g + (size_t) j * d1 * p, (size_t) d1 * p * sizeof(double));
+        if (more) for (int r = 0; r < d1; r++) gj[(size_t) p * d1 + r] = res[(size_t) j * d1 + r] / nr;
+    }
+    if (more) s[p] = nr;
+    P->jl = malloc(imax(P0->nj, 1) * sizeof(double)); memcpy(P->jl, P0->jl, P0->nj * sizeof(double));
+    P->A = calloc((size_t) N * N, sizeof(double)); P->B = calloc((size_t) N * N, sizeof(double)); P->b = calloc(N, sizeof(double));
+    for (int j = 0; j < N0; j++) for (int i = 0; i < N0; i++) { P->A[i + (size_t) j * N] = P0->A[i + (size_t) j * N0]; P->B[i + (size_t) j * N] = P0->B[i + (size_t) j * N0]; }
+    int r = P0->r; P->r = r; P->rp = P0->rp; P->rm = P0->rm;
+    P->L = calloc((size_t) N * imax(r, 1), sizeof(double)); P->Dv = malloc(imax(r, 1) * sizeof(double)); memcpy(P->Dv, P0->Dv, r * sizeof(double));
+    for (int k = 0; k < r; k++) for (int i = 0; i < N0; i++) P->L[i + (size_t) k * N] = P0->L[i + (size_t) k * N0];
+    free(J); free(G); free(res);
+    *sout = s;
+    return P;
+}
+/* gls_shift: the design with delta_0 in its basis, the functionals l1 of delta_0 (N) and s = (0, int g delta_0) (N), s' ell =
+ * int delta_0 J */
+static det_prep *gls_shift(const det_prep *P0, const double *F, double **l1out, double **sout)
+{
+    double *sg; det_prep *P = with_function(P0, F, &sg);
+    int N = P->N, iz = 1 + P->nj, np = P->np, d1 = P->gdeg + 1;
+    double *l1 = malloc(N * sizeof(double)), *s = calloc(N, sizeof(double));
+    l1[0] = evalpoly(1.0 - P->off[np - 1], F + (size_t) (np - 1) * d1, d1);
+    for (int i = 0; i < P->nj; i++) {
+        double x = P->jl[i]; int j = 1; while (j < np && P->br[j] != x) j++;
+        l1[1 + i] = evalpoly(x - P->off[j - 1], F + (size_t) (j - 1) * d1, d1);
+    }
+    for (int i = 0; i < P->p; i++) l1[iz + i] = s[iz + i] = sg[i];
+    free(sg);
+    *l1out = l1; *sout = s;
+    return P;
+}
+/* A and B (M x M, given up to the model) of a normal start: their eigenvalues, a and kappa */
+void det_model_stat(det_model *Mo, int M, double *A, double *B)
+{
+    Mo->start = 2; Mo->g0 = 0; Mo->N = M; Mo->A = A; Mo->B = B; Mo->own = 1;
+    det_keep_eig(M, A, &Mo->Dv, &Mo->L, &Mo->r, &Mo->rp, &Mo->rm);
+    Mo->a = 0.5; Mo->kappa = 0.5; Mo->yb = calloc(M, sizeof(double)); Mo->bq = calloc(M, sizeof(double)); Mo->cq = 0;
+}
+/* The limit where a function delta_0 absorbs the start is that of the zero start at the path J - J(0) delta_0.  Stationary
+ * start (model_gls_stat): with T = [I, -l1], A = T' A_g T and B = T' B_g T - (s e_0' + e_0 s') + |s|^2 e_0 e_0', e_0 the unit
+ * vector of J(0) */
+static void model_gls_stat(det_model *Mo, const det_prep *P0, const double *F)
+{
+    double *l1, *s; det_prep *P = gls_shift(P0, F, &l1, &s);
+    int n = P->N, M = n + 1;
+    double *A = calloc((size_t) M * M, sizeof(double)), *B = calloc((size_t) M * M, sizeof(double));
+    for (int which = 0; which < 2; which++) {
+        const double *Q = which ? P->B : P->A; double *X = which ? B : A, qq = 0;
+        for (int i = 0; i < n; i++) {
+            double t = 0; for (int j = 0; j < n; j++) { t += Q[i + (size_t) j * n] * l1[j]; X[i + (size_t) j * M] = Q[i + (size_t) j * n]; }
+            X[i + (size_t) n * M] = X[n + (size_t) i * M] = -t - (which ? s[i] : 0.0);
+            qq += l1[i] * t;
+        }
+        if (which) for (int i = 0; i < n; i++) qq += s[i] * s[i];
+        X[n + (size_t) n * M] = qq;
+    }
+    free(l1); free(s);
+    det_model_stat(Mo, M, A, B);
+    Mo->P = Mo->Pown = P;
+}
+/* A fixed start (model_gls_fixed): the engine's with y = -l1 and kappa = 0, and in the denominator J(0) bq' zeta + J(0)^2 cq
+ * beyond int J^2 + ell' B_g ell, bq = 2 B_g y - 2 s, cq = -(y' B_g y + int delta_0^2) */
+static void model_gls_fixed(det_model *Mo, const det_prep *P0, const double *F, double g0)
+{
+    double *l1, *s; det_prep *P = gls_shift(P0, F, &l1, &s);
+    int N = P->N;
+    double *bq = malloc(N * sizeof(double)), cq = 0;
+    for (int i = 0; i < N; i++) {
+        double t = 0; for (int j = 0; j < N; j++) t += P->B[i + (size_t) j * N] * l1[j];
+        bq[i] = -2 * (t + s[i]); cq -= l1[i] * t + s[i] * s[i];
+    }
+    for (int i = 0; i < N; i++) l1[i] = -l1[i];
+    free(s);
+    Mo->start = 1; Mo->g0 = g0; Mo->N = N; Mo->A = P->A; Mo->B = P->B; Mo->L = P->L; Mo->Dv = P->Dv;
+    Mo->r = P->r; Mo->rp = P->rp; Mo->rm = P->rm; Mo->a = 0.5; Mo->kappa = 0; Mo->yb = l1; Mo->bq = bq; Mo->cq = cq;
+    Mo->P = Mo->Pown = P;
+}
+/* The stationary start with the first observation weighted (model_gls_weighted): the matrices of prep_gls for ell_x = (ell,
+ * J(0)) and H_x = [H, hx], with a_0 = e_0 - H_x' Psi^{-1} delta(0); *done = 0 where no direction is estimated */
+static int model_gls_weighted(det_model *Mo, const det_prep *P, int *done, char *err, size_t errlen)
+{
+    dfl_design D = prep_design(P); det_gls q;
+    *done = 0;
+    if (det_gls_make(&D, P->cbar, &q, err, errlen)) return 1;
+    int k = q.k, N = q.N + 1;
+    if (k > 0) {
+        double *Hx = malloc((size_t) k * N * sizeof(double)), *pd = malloc(k * sizeof(double)), *a0 = calloc(N, sizeof(double)), *A, *B;
+        memcpy(Hx, q.H, (size_t) k * q.N * sizeof(double)); memcpy(Hx + (size_t) k * q.N, q.hx, k * sizeof(double));
+        memcpy(pd, q.delta0, k * sizeof(double)); det_rsolve(k, q.Psi, 1, pd);
+        a0[N - 1] = 1;
+        for (int c = 0; c < N; c++) for (int a = 0; a < k; a++) a0[c] -= Hx[a + (size_t) c * k] * pd[a];
+        gls_AB(&q, N, Hx, a0, &A, &B);
+        free(Hx); free(pd); free(a0);
+        det_model_stat(Mo, N, A, B);
+        *done = 1;
+    }
+    det_gls_free(&q);
+    return 0;
+}
+
 int det_model_make(const det_prep *P, int start, double g0, det_model *Mo, char *err, size_t errlen)
 {
     memset(Mo, 0, sizeof *Mo);
     Mo->P = P;
-    if (!isnan(P->cbar) && !(start == 0 || (start == 1 && g0 == 0))) { snprintf(err, errlen, "GLS detrending (gls = cbar) is implemented for the zero start only: the derivation of the GLS limit assumes u_0 = 0, and start = fixed (gamma0 != 0) and start = stationary are not supported with it"); return 1; }
-    if (P->first && !(start == 0 || (start == 1 && g0 == 0))) { snprintf(err, errlen, "the statistic that detrends first (detrend_first) is implemented for the zero start only; start = fixed (gamma0 != 0) and start = stationary are not supported with it"); return 1; }
     int N = P->N;
     if (start == 0 || (start == 1 && g0 == 0)) {
         Mo->start = 0; Mo->g0 = 0; Mo->N = N; Mo->A = P->A; Mo->B = P->B; Mo->L = P->L; Mo->Dv = P->Dv;
-        Mo->r = P->r; Mo->rp = P->rp; Mo->rm = P->rm; Mo->a = 0.5; Mo->kappa = 0.5; Mo->yb = calloc(N, sizeof(double));
+        Mo->r = P->r; Mo->rp = P->rp; Mo->rm = P->rm; Mo->a = 0.5; Mo->kappa = 0.5; Mo->yb = calloc(N, sizeof(double)); Mo->bq = calloc(N, sizeof(double));
         return 0;
+    }
+    if (!isnan(P->cbar) && P->first == 2) {
+        int done = 0;
+        if (start == 1) { snprintf(err, errlen, "%s", DET_WEIGHT_FIXED_MSG); return 1; }
+        if (start == 2 && (model_gls_weighted(Mo, P, &done, err, errlen) || done)) return !done;
+    } else if (!isnan(P->cbar) && P->kind == 1 && (start == 1 || start == 2)) {
+        dfl_design D = prep_design(P); double *F; int how = gls_origin(&D, &F);
+        if (how == 2) { snprintf(err, errlen, "%s", GLS_ORIGIN_MSG); return 1; }
+        /* (trend functions that vanish at the origin: b = 0, and the matrices and the shift are those below) */
+        if (how == 1) { if (start == 2) model_gls_stat(Mo, P, F); else model_gls_fixed(Mo, P, F, g0); free(F); return 0; }
     }
     if (start == 1) {
         /* the shift of the fixed start (fixed_shift): yb = A^+ b/2, kappa = 1/2 + yb' A yb, exactly 0 or 1/2 */
@@ -719,7 +954,7 @@ int det_model_make(const det_prep *P, int start, double g0, det_model *Mo, char 
         double kappa = fabs(kraw) < fabs(kraw - 0.5) ? 0.0 : 0.5;
         if (!(fabs(kraw - kappa) <= 1e-6)) { free(yb); snprintf(err, errlen, "model: internal error: kappa = %g is not 0 or 1/2 to 1e-6, which contradicts the shift identity of the fixed start; the eigen-decomposition of A has failed for this design", kraw); return 1; }
         Mo->start = 1; Mo->g0 = g0; Mo->N = N; Mo->A = P->A; Mo->B = P->B; Mo->L = P->L; Mo->Dv = P->Dv;
-        Mo->r = P->r; Mo->rp = P->rp; Mo->rm = P->rm; Mo->a = 0.5 + g0 * g0 * kappa; Mo->kappa = kappa; Mo->yb = yb;
+        Mo->r = P->r; Mo->rp = P->rp; Mo->rm = P->rm; Mo->a = 0.5 + g0 * g0 * kappa; Mo->kappa = kappa; Mo->yb = yb; Mo->bq = calloc(N, sizeof(double));
         return 0;
     }
     if (start == 2) {
@@ -728,9 +963,7 @@ int det_model_make(const det_prep *P, int start, double g0, det_model *Mo, char 
         for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { A[i + (size_t) j * M] = P->A[i + (size_t) j * n]; B[i + (size_t) j * M] = P->B[i + (size_t) j * n]; }
         for (int i = 0; i < n; i++) { A[i + (size_t) n * M] = A[n + (size_t) i * M] = P->b[i] / 2; }
         A[n + (size_t) n * M] = -0.5;
-        Mo->start = 2; Mo->g0 = 0; Mo->N = M; Mo->A = A; Mo->B = B; Mo->own = 1;
-        det_keep_eig(M, A, &Mo->Dv, &Mo->L, &Mo->r, &Mo->rp, &Mo->rm);
-        Mo->a = 0.5; Mo->kappa = 0.5; Mo->yb = calloc(M, sizeof(double));
+        det_model_stat(Mo, M, A, B);
         return 0;
     }
     snprintf(err, errlen, "start must be zero, fixed or stationary");
@@ -740,6 +973,6 @@ void det_model_free(det_model *Mo)
 {
     if (!Mo) return;
     if (Mo->own) { free(Mo->A); free(Mo->B); free(Mo->L); free(Mo->Dv); }
-    free(Mo->yb);
+    free(Mo->yb); free(Mo->bq); det_prep_free(Mo->Pown);
     memset(Mo, 0, sizeof *Mo);
 }

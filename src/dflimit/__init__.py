@@ -26,8 +26,8 @@ The general engine (any piecewise smooth deterministic terms: polynomial trends,
 given by a function or by the regressor matrix of a sample; the inversion on paths around the roots of the determinant
 of the joint moment generating function):
 
-- the designs `Design`, `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, which the
-  functions above take in place of the case (the functions other than the t-ratio's distribution with the keyword
+- the designs `Design`, `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, `weight_first`
+  (GLS detrending with the first observation weighted, Elliott, 1999), which the functions above take in place of the case (the functions other than the t-ratio's distribution with the keyword
   ``engine``, "auto", "classical", "general", of the router over the two engines);
 - `dist_cdf`, `dist_pdf`, `dist_quantile`, `dist_moments`, `coef_pdf`, `coef_quantile`, `coef_cdf_gp`,
   `local_power`, `lin_cdf`, `lin_pdf`, `lin_quantile`, `v_cdf`, `v_pdf`, `adfmax_quantile`, `region_prob`: its
@@ -52,7 +52,7 @@ function in a module like _lincdf.py, exported here.)
 """
 from ._adfmax import adfmax_cdf, adfmax_icdf, adfmax_pdf
 from ._coef import coef_cdf, coef_icdf, coef_mom
-from ._design import Design, design_from_matrix, detrend_first, fdesign, ltrend, perron, trend
+from ._design import Design, design_from_matrix, detrend_first, fdesign, ltrend, perron, trend, weight_first
 from ._ext import VolPath, cadf_c0, predictive_c0, variance_profile, volpath
 from ._general import (adfmax_quantile, coef_cdf_gp, coef_pdf, coef_quantile, dist_cdf, dist_moments, dist_pdf,
                        dist_quantile, empty_caches, hegy_t3_cdf, hegy_t3_pdf, hegy_t3_quantile, lin_cdf, lin_pdf,
@@ -66,7 +66,7 @@ from ._threads import default_threads as _default_threads
 from ._threads import ltratio_threads
 from ._utils import Result
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "ltratio_cdf", "ltratio_pdf", "ltratio_icdf", "ltratio_mom",
@@ -76,7 +76,7 @@ __all__ = [
     "ltratio_lincdf", "power_envelope",
     "ltratio_threads",
     "Result",
-    "Design", "trend", "perron", "fdesign", "ltrend", "design_from_matrix", "detrend_first",
+    "Design", "trend", "perron", "fdesign", "ltrend", "design_from_matrix", "detrend_first", "weight_first",
     "dist_cdf", "dist_pdf", "dist_quantile", "dist_moments", "coef_pdf", "coef_quantile", "coef_cdf_gp", "local_power",
     "lin_cdf", "lin_pdf", "lin_quantile", "v_cdf", "v_pdf", "adfmax_quantile", "region_prob",
     "pt_cdf", "pt_pdf", "pt_quantile", "pt_power", "pt_envelope", "lm_cdf", "lm_quantile", "lm_power",

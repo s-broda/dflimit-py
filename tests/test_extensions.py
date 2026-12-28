@@ -133,7 +133,7 @@ def test_coverage():
     # every tag of the file is checked or skipped on purpose (a new tag of dev/ext_ref.jl is noticed)
     assert {w[0] for w in LINES} <= {w[0] for w in CASES} | set(SKIPPED) | {"design", "vol", "err"}
     # the err lines: each fragment is checked by test_errors or test_errors_types
-    assert len(ERRS) == 18
+    assert len(ERRS) == 15
     assert set(ERRS) <= {frag for _, frag in ERRORS} | {"needs a volatility path"}
 
 
@@ -145,15 +145,14 @@ ERRORS = [
     (lambda: dist_cdf(trend(0), -2, 2, vol=volpath([0.3], [1, 3])), "must be at most 0"),
     # (the regime variants: a fixed start is refused under more than one regime, the stationary start is that of the
     # first regime, and GLS detrending, detrending first and a start exclude each other as without regimes)
-    (lambda: dist_cdf(trend(0), -2, -5, vol=volpath([0.3], [1, 3]), start="fixed", gamma0=1),
-     "fixed start (gamma0 != 0) is not computed"),
-    (lambda: ltratio_cdf(-2, "DU", -5, g0=1, vol=volpath([0.3], [1, 3])), "fixed start (gamma0 != 0) is not computed"),
+    (lambda: dist_cdf(trend(0), -2, -5, vol=volpath([0.3], [1, 3]), start="fixed", gamma0=1, verified=True),
+     "does not compute the distribution with a fixed start"),
+    (lambda: ltratio_cdf(-2, "DU", -5, g0=1, vol=volpath([0.3], [1, 3]), verified=True),
+     "does not compute the distribution with a fixed start"),
     (lambda: dist_cdf(trend(0), -2, [0, -5], vol=volpath([0.3], [1, 3]), start="stationary"),
      "needs c < 0 on the first regime"),
     (lambda: ltratio_cdf(-2, "SU", [0, -5], vol=volpath([0.3], [1, 3])), "needs c < 0 on the first regime"),
     (lambda: dist_cdf(detrend_first(trend(1)), -2, -5, vol=volpath([0.3], [1, 3]), gls=-13.5), "detrends first already"),
-    (lambda: dist_cdf(trend(1), -2, -5, vol=volpath([0.3], [1, 3]), gls=-13.5, start="stationary"), "zero start only"),
-    (lambda: dist_cdf(detrend_first(trend(1)), -2, -5, vol=volpath([0.3], [1, 3]), start="stationary"), "zero start only"),
     (lambda: dist_cdf(trend(0), -2, [0, -1, 0], vol=volpath([0.3], [1, 3])), "one value per regime"),
     (lambda: dist_cdf(trend(0), -2, -5, vol=volpath([0.3], [1, 3]), rho=0.5), "rho and vol together"),
     (lambda: dist_cdf(trend(0), -2, -5, rho=1.5), "rho must lie in [-1, 1]"),

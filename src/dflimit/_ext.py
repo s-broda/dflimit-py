@@ -19,12 +19,13 @@ vol : VolPath, optional
     standard deviation omega and, with ``c`` a sequence of one value per regime, the local-to-unity parameter piecewise
     constant between known dates (every c in [-480, 0]; ``method`` "auto" or "paths": the inversion on paths of the
     volatility transform). The detrending and the start are the engine's: least squares or GLS detrending (``gls``),
-    the one-step regression or the statistic that detrends first (`detrend_first`), and a zero start or, with least
-    squares in the one-step regression, the stationary start of the first regime (``start="stationary"``: J(0) ~ N(0,
-    omega_1^2/(-2 c_1)), which needs c < 0 on the first regime). A fixed start (``gamma0 != 0``) is refused with more
-    than one regime: the engine's paths of a fixed start are laid for a constant variance and persistence, and under
-    regimes they fail or lose accuracy for starts of moderate size. One regime with a scalar ``c`` is the engine
-    itself. A path may have any number of regimes: from six on the engine computes the transform by two sweeps over the
+    the one-step regression or the statistic that detrends first (`detrend_first`), each with a zero start, the
+    stationary start of the first regime (``start="stationary"``: J(0) ~ N(0, omega_1^2/(-2 c_1)), which needs c < 0 on
+    the first regime) or a fixed start (``gamma0 != 0``). A fixed start under regimes is computed by the formula along
+    parabolas alone: the inversion on paths does not compute it, so that ``verified=True`` raises a ``ValueError``; the
+    largest \\|c\\| times \\|gamma0\\|/omega_1 (omega scaled) may be at most 500, a ``ValueError`` beyond; and where a
+    guard of the formula trips the value is NaN, with a ``RuntimeWarning``. One regime with a scalar ``c`` is the engine
+    itself. A path may have any number of regimes: from six on (but for a fixed start) the engine computes the transform by two sweeps over the
     regimes, at a cost linear in their number (below six by the model with a functional per regime, whose cost grows
     with the cube of their number), the same values to rounding, so that a path with one regime per observation, as
     `variance_profile` estimates it from a series, is practical."""
@@ -78,8 +79,8 @@ def volpath(breaks=(), omega=None):
     """Volatility (and persistence) regimes between known dates.
 
     With a volatility path the functions take the detrending and the start of the engine (``gls``, `detrend_first`,
-    ``start="stationary"``, the stationary start of the first regime), and the case strings ``"SK"``, ``"SU"``,
-    ``"ST"`` and ``"DG"`` their own; a fixed start is refused with more than one regime.
+    `weight_first`, ``start="stationary"``, the stationary start of the first regime, and a fixed start), and the case
+    strings ``"SK"``, ``"SU"``, ``"ST"`` and ``"DG"`` their own.
 
     Parameters
     ----------
@@ -195,7 +196,7 @@ def variance_profile(y, D, *, lags=0, residuals="null"):
         raise ValueError('variance_profile: residuals must be "null" (the unit root imposed) or "level" (the regression '
                          'with the lagged level)')
     if not isinstance(D, Design):
-        raise TypeError("D must be a Design (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first)")
+        raise TypeError("D must be a Design (trend, perron, fdesign, ltrend, design_from_matrix, detrend_first, weight_first)")
     if isinstance(lags, np.ndarray) and lags.ndim == 0:
         lags = lags[()]
     if isinstance(lags, (bool, np.bool_)) or not isinstance(lags, numbers.Real) or not (

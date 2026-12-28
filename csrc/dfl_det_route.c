@@ -315,7 +315,7 @@ static int gen_icdf(int n, const double *p, const spec_t *R, double c, double c0
     if (have) {
     } else if (cv && dfl_autoengine(DFL_F_MOM, R->model, R->stat, R->g0, R->gls, c, c0, 0.0) == DFL_ENGINE_CLASSICAL) {
         have = dfl_moments(R->model, c, c0, R->g0, R->stat, 2, m, me, err, errlen) == 0;
-    } else if (!R->D->first) {
+    } else if (R->D->first != 1) {
         dfl_det_opts o; det_opts_of(R, c0, 0, &o);
         have = dfl_det_moments(R->D, c, 2, &o, m, NULL, err, errlen) == 0;
     }
@@ -369,7 +369,7 @@ int dfl_engine_icdf_ext_old(int n, const double *p, const dfl_spec *S, double c,
     double cm = c;
     if (vol && vol->c && vol->nreg > 0) { cm = 0; for (int i = 0; i < vol->nreg; i++) cm += vol->c[i]; cm /= vol->nreg; }
     double m[2], mu = -2.0 * rho, sd = 1.0; int have = 0;
-    if (isfinite(cm) && isfinite(rho) && fabs(rho) <= 1 && isnan(R.gls) && !R.D->first) {
+    if (isfinite(cm) && isfinite(rho) && fabs(rho) <= 1 && isnan(R.gls) && R.D->first != 1) {
         char e2[512];
         int cv = R.model != 0 && R.model != 4 && classical_valid(&R, cm, c0, 0);
         if (cv) have = dfl_mom_start(2, R.model, R.stat, cm, c0, R.start == 1 ? R.g0 : 0.0, m);
