@@ -150,7 +150,7 @@ of them take the keyword `engine`:
 
 The three statistics, the t-ratio of the one-step regression, the one of `detrend_first(D)` and the one with `gls=cbar`,
 have the zero, the fixed and the stationary start, with and without regimes (`vol`, see "The extensions of the limit").
-Under GLS detrending there are two cases (the proposition on GLS detrending of the lead paper). If the span of the trend
+Under GLS detrending there are two cases (the lemma on GLS detrending of the lead paper). If the span of the trend
 functions contains a continuous function delta_0 that is one at the origin (an intercept is the main instance), the limit
 is that of the zero start at the path J - J(0) delta_0, and with an intercept critical values at the unit root do not
 change; the local power does (`dist_cdf(trend(0), q, -10, gls=-7, start="stationary")` is the power of the DF-GLS test

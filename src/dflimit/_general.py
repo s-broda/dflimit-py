@@ -40,7 +40,7 @@ gamma0 : float, default 0
     The fixed start.
 gls : float, optional
     GLS detrending at cbar = ``gls`` < 0 (the data quasi-differenced at 1 + gls/n); default least squares. With a start
-    that is not zero there are two cases (the proposition on GLS detrending of the lead paper): if the span of the trend
+    that is not zero there are two cases (the lemma on GLS detrending of the lead paper): if the span of the trend
     functions contains a continuous function delta_0 that is one at the origin (an intercept is the main instance), the
     limit is that of the zero start at the path J - J(0) delta_0, and with an intercept critical values, those at c = 0,
     do not change; for trend functions that vanish at the origin the start remains in the limit. A design with a level

@@ -8,7 +8,7 @@ listed here as new were refused before.
 ### GLS detrending with a stationary start (27 December 2026)
 
 - `gls=cbar` together with `start="stationary"` (c < 0): the limit of the DF-GLS t-ratio when the initial observation is
-  drawn from the stationary law, in the two cases of the proposition on GLS detrending of the lead paper. If the span of
+  drawn from the stationary law, in the two cases of the lemma on GLS detrending of the lead paper. If the span of
   the trend functions contains a continuous function delta_0 that is one at the origin (an intercept is the main
   instance), the limit is that of the zero start at the path J - J(0) delta_0, and the numerator keeps rank one. For
   trend functions that vanish at the origin the path is J itself and the numerator, {J_g(1)^2 - J(0)^2 - 1}/2, has rank
