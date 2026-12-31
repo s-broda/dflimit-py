@@ -82,28 +82,29 @@ def test_same_bits_whatever_was_computed_before(name, workers):
         empty_caches()
 
 
-# laws of which a part of the values is handed on to the old engines: the design, c, c0, gamma0, a point that is handed on, and
-# the ends of a stretch of arguments that is not (c gamma0 below 100, the shortcuts' polynomials are taken there)
-HANDED = {
+# laws of which a part of the values is refused by the guard (NaN; until December 2026 taken from the old engines): the design,
+# c, c0, gamma0, a point that is refused, and the ends of a stretch of arguments that is not (the shortcuts' polynomials are
+# taken there)
+REFUSED = {
     "level break": (perron("A", 0.5), 3.2861705049872398, 13.299029264599085, -29.609855579017719, -6.0, (5, 7)),
     "intercept": (trend(0), 3.25, 11.92, 27.19, -6.0, (3, 5)),
     "trend": (trend(1), 2.654, 14.62, -36.45, -6.0, (29, 31)),
 }
 
 
-@pytest.mark.parametrize("name", HANDED)
-def test_a_long_vector_after_a_value_handed_on(name):
-    D, c, c0, g0, z, ends = HANDED[name]
+@pytest.mark.parametrize("name", REFUSED)
+def test_a_long_vector_after_a_refused_value(name):
+    D, c, c0, g0, z, ends = REFUSED[name]
     x = np.linspace(*ends, 450)
     kw = dict(c0=c0, gamma0=g0, shortcuts=True)
     ref = {}
     for fun in (dist_cdf, dist_pdf):
         empty_caches()
         ref[fun] = fun(D, x, c, **kw)
-    assert np.any(ref[dist_cdf] != dist_cdf(D, x, c, **dict(kw, shortcuts=False)))         # (the polynomials are taken)
+    assert any(np.any(ref[f] != f(D, x, c, **dict(kw, shortcuts=False))) for f in ref)      # (the polynomials are taken)
     empty_caches()
-    with pytest.warns(RuntimeWarning):                                                      # (handed on)
-        dist_cdf(D, z, c, **kw)
+    with pytest.warns(RuntimeWarning):
+        assert np.isnan(dist_cdf(D, z, c, **kw))
     for fun in (dist_cdf, dist_pdf):
         np.testing.assert_array_equal(fun(D, x, c, **kw), ref[fun])
     empty_caches()

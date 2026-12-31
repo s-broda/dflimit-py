@@ -1,5 +1,5 @@
 # The C engine in csrc/ was copied from dflimit-matlab (its directory c/) by tools/sync-engine.sh
-upstream_commit: 9508976576546e26850fbdce3719ba633130afa1
-upstream_commit_date: 2026-12-31T04:42:17+01:00
+upstream_commit: 130ebd34b5107ae1ba676ef21b860dd0734b0d4c
+upstream_commit_date: 2027-01-01T00:32:04+01:00
 upstream_c_modified: no
 patches:

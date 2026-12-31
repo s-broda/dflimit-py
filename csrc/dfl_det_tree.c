@@ -319,13 +319,13 @@ int det_twork_init(det_twork *W, const det_tree *T)
     memset(W, 0, sizeof *W);
     W->p = p; W->N = N; W->r = r; W->nq = nq;
     size_t NN = (size_t) N * N;
-    W->S = calloc(2 * NN + (size_t) N * (r + 1) + (size_t) N * r1 + 2 * nq + N, sizeof(det_lc));
-    W->Hm = malloc(((size_t) 2 * r1 * r1 + (size_t) (r + 1) * (r + 1) + 3 * r1 + 2 * NN + (size_t) N * (r + 1) + (size_t) TW * (r + 1) + (size_t) TW * r1) * sizeof(cdouble));
+    W->S = calloc(2 * NN + (size_t) N * (r + 1) + (size_t) N * r1 + 2 * nq + N + 5 * (size_t) p, sizeof(det_lc));
+    W->Hm = malloc(((size_t) 2 * r1 * r1 + (size_t) (r + 1) * (r + 1) + 3 * r1 + 2 * NN + (size_t) N * (r + 1) + (size_t) TW * (r + 1) + (size_t) TW * r1 + N) * sizeof(cdouble));
     W->qs = malloc((size_t) nq * TW * sizeof(double)); W->qidx = malloc((nq + N) * sizeof(int));
     if (!W->S || !W->Hm || !W->qs || !W->qidx) { det_twork_free(W); return 1; }
-    W->A = W->S + NN; W->X = W->A + NN; W->Z = W->X + (size_t) N * (r + 1); W->q = W->Z + (size_t) N * r1; W->gq = W->q + nq; W->m = W->gq + nq;
+    W->A = W->S + NN; W->X = W->A + NN; W->Z = W->X + (size_t) N * (r + 1); W->q = W->Z + (size_t) N * r1; W->gq = W->q + nq; W->m = W->gq + nq; W->pw = W->m + N;
     W->H0 = W->Hm + (size_t) r1 * r1; W->Q = W->H0 + (size_t) r1 * r1; W->w1 = W->Q + (size_t) (r + 1) * (r + 1); W->v1 = W->w1 + r1; W->v2 = W->v1 + r1;
-    W->Sc = W->v2 + r1; W->Ac = W->Sc + NN; W->Xc = W->Ac + NN; W->C = W->Xc + (size_t) N * (r + 1); W->Nc = W->C + (size_t) TW * (r + 1);
+    W->Sc = W->v2 + r1; W->Ac = W->Sc + NN; W->Xc = W->Ac + NN; W->C = W->Xc + (size_t) N * (r + 1); W->Nc = W->C + (size_t) TW * (r + 1); W->sb = W->Nc + (size_t) TW * r1;
     W->act = W->qidx + nq;
     return 0;
 }
@@ -452,14 +452,26 @@ static void charcoef(cdouble *C, cdouble *H, cdouble *Q, int r)
 }
 /* the fixed start's part at lane l, from X = M_0^{-1} [L, (t B - b_1/2 E_11) m] (m the mean per unit of J(0)): cf = phi(0)/2 + m'
  * X_{r+1}, and the coefficients of N(s) = w' Dv adj(I - s H') w, w = X_{1:r}' m + L' y, by v_k = H' v_{k-1} + C_k w, v_0 = w,
- * N_k = (Dv w)' v_k */
+ * N_k = (Dv w)' v_k.  With the start in the denominator (GLS detrending, model_gls_fixed) V has J(0) b' (ell + J(0) y) + J(0)^2 cq more,
+ * b = bq: t b/2 in the right-hand side r + 1, and cf + t (cq + b' y + b' m/2 + (Sigma b)' X_{r+1}), w + t X_{1:r}' Sigma b */
 static void tree_start(det_twork *W, const det_vmodel *M, int l)
 {
     int N = W->N, r = W->r; const cdouble *X = W->Xc, *H = W->H0, *C = W->C + (size_t) l * (r + 1); cdouble *w = W->w1, *v = W->v1, *u = W->v2, acc = DZERO;
     for (int i = 0; i < N; i++) acc = cadd(acc, cm(lcget(&W->m[i], l), X[i + (size_t) r * N]));
     W->cf[l] = cadd(cscale(0.5, W->f0[l]), acc);
+    int lin = M->cq != 0; if (M->bq) for (int i = 0; i < N; i++) lin |= M->bq[i] != 0;
+    cdouble *sb = W->sb, t = CPX(0, W->tau[l]);
+    if (lin) {
+        acc = CPX(M->cq, 0);
+        for (int i = 0; i < N; i++) {
+            sb[i] = DZERO; for (int k = 0; k < N; k++) sb[i] = cadd(sb[i], cscale(M->bq[k], lcget(&W->S[i + (size_t) k * N], l)));
+            acc = cadd(acc, cadd(cscale(M->bq[i], caddr(cscale(0.5, lcget(&W->m[i], l)), M->yb[i])), cm(sb[i], X[i + (size_t) r * N])));
+        }
+        W->cf[l] = cadd(W->cf[l], cm(t, acc));
+    }
     for (int j = 0; j < r; j++) {
         acc = DZERO; for (int i = 0; i < N; i++) acc = cadd(acc, caddr(cm(lcget(&W->m[i], l), X[i + (size_t) j * N]), M->Lx[i + (size_t) j * N] * M->yb[i]));
+        if (lin) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cm(sb[i], X[i + (size_t) j * N])); acc = cadd(acc, cm(t, s)); }
         w[j] = v[j] = acc;
     }
     for (int k = 0; k < r; k++) {
@@ -487,6 +499,7 @@ static void tree_close1(det_twork *W, const det_vmodel *M, int l)
     for (int j = 0; j < r; j++) for (int i = 0; i < N; i++) AT(X, i, j) = CPX(AT(Lx, i, j), 0);
     if (fix) for (int i = 0; i < N; i++) {
         cdouble acc = DZERO; for (int k = 0; k < N; k++) acc = cadd(acc, cscale(AT(B, i, k), lcget(&W->m[k], l)));
+        if (M->bq) acc = caddr(acc, M->bq[i] / 2);
         acc = cm(t, acc); if (i == 0) acc = csub(acc, cscale(0.5, cm(b1, lcget(&W->m[0], l))));
         AT(X, i, r) = acc;
     }
@@ -540,12 +553,13 @@ static void tree_close(det_twork *W, const det_vmodel *M)
         AT(A, i, j) = a;
     }
     for (int j = 0; j < r; j++) for (int i = 0; i < N; i++) { det_lc *x = &AT(X, i, j); double e = AT(Lx, i, j); LANES x->re[l] = e; LANES x->im[l] = 0; }
-    if (M->start == 1) {                                /* one more right-hand side, (t B - b_1/2 E_11) times the mean */
+    if (M->start == 1) {                                /* one more right-hand side, (t B - b_1/2 E_11) times the mean (and t bq/2) */
         nx = r + 1;
         for (int i = 0; i < N; i++) {
             det_lc a; memset(&a, 0, sizeof a);
             for (int k = 0; k < N; k++) if (AT(B, i, k) != 0) lc_axpy(&a, AT(B, i, k), &W->m[k]);
             LANES { double u = a.re[l], v = a.im[l], f = W->tau[l]; a.re[l] = -f * v; a.im[l] = f * u; }
+            if (M->bq && M->bq[i] != 0) { double b = M->bq[i] / 2; LANES a.im[l] += b * W->tau[l]; }
             if (i == 0) { det_lc h = W->b1; LANES { h.re[l] *= 0.5; h.im[l] *= 0.5; } lc_msc(&a, &h, &W->m[0]); }
             AT(X, i, r) = a;
         }
@@ -601,12 +615,11 @@ static void tree_close(det_twork *W, const det_vmodel *M)
 }
 
 /* log D_V(t) (into W->lD) and the coefficients C_0 = 1, ..., C_r of D(s,t)/D_V(t) in s (into W->C) at the points t = i W->tau[l] */
-#define PMAXS 14                                        /* (the trend functions the work arrays on the stack hold; dfl_par.c takes no more) */
 static int tree_eval(det_twork *W, const det_tree *T, double tm)
 {
     const det_vmodel *M = T->VM; int p = T->p, N = W->N, ld = T->ld, iz = 1 + M->P->nj, fix = M->start == 1, nq = 0; size_t st = (size_t) ld * (2 + p);
     double x[TW], as[TW], si[TW], cn = M->c[M->np - 1], v0 = M->v0; const double *tau = W->tau;
-    det_lc u, v, a, b, iW, e, Tj[PMAXS], Hj[PMAXS], Fj[PMAXS], R1[PMAXS], R2[PMAXS], L; det_lc *S = W->S;
+    det_lc u, v, a, b, iW, e, L, *S = W->S, *Tj = W->pw, *Hj = Tj + p, *Fj = Hj + p, *R1 = Fj + p, *R2 = R1 + p;
     LANES x[l] = -tau[l] * tau[l];
     W->K = 0;
     for (int k = 0; k < T->nr; k++) if (tree_select(W, T, T->roots[k], tm, T->rootj[k])) return 1;
@@ -634,7 +647,7 @@ static int tree_eval(det_twork *W, const det_tree *T, double tm)
         LANES { cdouble q = cinvs(lcget(&p0[0], l)); W->f0[l] = cm(lcget(&p0[1], l), q); lcset(&ip, l, q); lcset(&W->m[0], l, cscale(exp(-ls0[l]), q)); }
     }
     /* forward */
-    memset(S, 0, (size_t) N * N * sizeof(det_lc)); memset(Hj, 0, sizeof Hj);
+    memset(S, 0, (size_t) N * N * sizeof(det_lc)); memset(Hj, 0, p * sizeof(det_lc));
     LANES { u.re[l] = v0; u.im[l] = 0; v.re[l] = 1; v.im[l] = 0; as[l] = 0; }
 #define UP(i, j) S[(i) <= (j) ? (i) + (size_t) (j) * N : (j) + (size_t) (i) * N]
     if (M->start == 2) {

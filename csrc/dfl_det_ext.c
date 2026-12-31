@@ -190,7 +190,7 @@ static int mixture_both(const dfl_design *D, int nx, const double *x, double c, 
  * the argument (shift_both, shift_vals of DFDet.jl: the formula along parabolas at x/rho with the parabolic transform of
  * tau_c0 on the line Im om = (1 - rho^2)/(2 rho^2), the Poisson average of the law's real-axis table; the law and its tables
  * cached); where a real table is not resolved (a guard of the t-ratio's own functions) the normal average on the old
- * engines instead, with a warning */
+ * engines instead, or NaN with a fixed start, with a warning */
 static int shift_both(const dfl_design *D, int nx, const double *x, double c, double rho, double c0, int start, double g0, double *F, double *f, char *err, size_t errlen)
 {
     int ok = 1;
@@ -201,7 +201,10 @@ static int shift_both(const dfl_design *D, int nx, const double *x, double c, do
     if (c0 != 0 && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c0 = %g", c0);
     if (st != DFL_START_ZERO && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", start = %s", st == DFL_START_STAT ? "stationary" : "fixed");
     if (st == DFL_START_FIXED && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gamma0 = %g", g0);
-    det_warn("%s, rho = %g: the formula along parabolas leaves the table of the t-ratio unresolved here, and the values are taken from the normal average on the old engines", head, rho);
+    /* (no value from the old engines with a fixed start, as in par_hand) */
+    det_warn("%s, rho = %g: the formula along parabolas leaves the table of the t-ratio unresolved here, and %s", head, rho,
+             st == DFL_START_FIXED ? "NaN is returned" : "the values are taken from the normal average on the old engines");
+    if (st == DFL_START_FIXED) { for (int i = 0; i < nx; i++) { if (F) F[i] = NAN; if (f) f[i] = NAN; } return 0; }
     double *F2 = malloc((nx + 1) * sizeof(double)), *f2 = malloc((nx + 1) * sizeof(double));
     int rc = mixture_both(D, nx, x, c, rho, c0, start, g0, 0, NAN, F2, f2, err, errlen);
     if (!rc && nx > 0) { if (F) memcpy(F, F2, nx * sizeof(double)); if (f) memcpy(f, f2, nx * sizeof(double)); }

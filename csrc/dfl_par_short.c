@@ -246,7 +246,7 @@ static void fv_body(int j, void *v)
 int par_values_short(par_law *Q, int kind, int n, const double *q, double *out, char *err, size_t errlen)
 {
     int which = kind == 2 ? 0 : 1, cnt[2 * FITMAX] = {0}, ks[2 * FITMAX], nk = 0, any = 0; char use[2 * FITMAX]; par_fit *A;
-    if (n < FITMIN || par_law_farst(Q) || !(A = fit_get(Q, which))) return par_values(Q, kind, n, q, out, err, errlen);
+    if (n < FITMIN || !(A = fit_get(Q, which))) return par_values(Q, kind, n, q, out, err, errlen);
     for (int i = 0; i < n; i++) { int k = fitpanel(A, q[i]); if (k >= 0) cnt[k]++; }
     for (int k = 0; k < 2 * FITMAX; k++) if (cnt[k] >= FITMIN && A->st[k] == 0) ks[nk++] = k;
     if (nk > 0 && fitpanels(Q, A, which, nk, ks, err, errlen)) return 1;
@@ -270,7 +270,7 @@ int par_values_short(par_law *Q, int kind, int n, const double *q, double *out, 
 int par_quantiles_short(par_law *Q, int n, const double *p, double x0, double tol, double *q, char *err, size_t errlen)
 {
     par_fit *A, *B; double *Fe = NULL, *G = NULL; int rc = 1, fit = 0;
-    if (n < QUANMIN || par_law_farst(Q) || !(A = fit_get(Q, 0)) || !(B = fit_get(Q, 1))) goto direct;
+    if (n < QUANMIN || !(A = fit_get(Q, 0)) || !(B = fit_get(Q, 1))) goto direct;
     {
         double pa = p[0], pb = p[0], qa, qb; int ks[2 * FITMAX], nk;
         for (int i = 1; i < n; i++) { pa = dmin(pa, p[i]); pb = dmax(pb, p[i]); }

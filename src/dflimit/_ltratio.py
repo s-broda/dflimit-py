@@ -128,21 +128,22 @@ call with many arguments of one law; ``shortcuts=False`` turns them off (`dflimi
 ``c`` must be at most 12 (every ``c`` of a volatility path): beyond, the transform is no longer resolved in double
 precision, and a ``ValueError`` says so. ``c`` must be at least -550; with a stationary start ``c <= -1e-4``; with a
 fixed start (``g0 != 0``) at most 4: beyond, the tables of some designs fail (from ``c = 4.5`` with breaks, from
-``c = 6`` with an intercept), and the old engines, to which such values would be handed, are documented to 3e-6 only
-there and refuse some of the cases, so a ``ValueError`` is raised. A fixed start with ``g0 = 0`` is the
-zero start.
+``c = 6`` with an intercept), and a ``ValueError`` is raised. A fixed start with ``g0 = 0`` is the zero start.
 
 ``verified=True`` computes every value a second time by the old checked engines (the classical engine's checked
 computation for the cases DK, DU, DT, SK, SU, ST, DG without ``vol``, the general engine's checked inversion on paths
 otherwise); where the two differ by more than 1e-9 (the density relative to max(1, f)) it gives a ``RuntimeWarning``
 that names both values and returns NaN there, since neither is then the checked value; where the old engines refuse
 the case (a fixed start outside the region in which they are checked, for instance), it raises a ``ValueError``. Where
-the formula leaves its table unresolved (a few fixed starts with a large \\|c g0\\|), or where with a fixed start the
+the formula leaves its table unresolved, or where with a fixed start the
 coefficients stored at a node of its grid do not reproduce the transform there (a check made when the law is set up),
 the value is taken from the old engines by a fixed rule (the classical engine for a classical case, the general
-engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason. A fixed start
-under regimes, or with ``gls`` and trend functions that do not vanish at the origin, is not handed on: the value is NaN,
-with a ``RuntimeWarning``. With ``gls`` and such trend functions a fixed start is taken up to \\|c g0\\| (int
+engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason. With a
+fixed start, and under regimes, no value is taken from the old engines: it is NaN, with the same warning. This happens
+above the unit root with a large ``g0`` (from 20 at ``c = 2`` to 4, from 40 at ``c = 0.5``), with ``c0 > 0`` and an
+intercept or a trend from \\|c g0\\| of about 300, with no deterministic terms, ``c0`` not zero and ``g0`` from about 45,
+and in single cases with ``gls`` or ``vol``. With ``gls`` and trend functions that do not vanish at the origin a fixed
+start is taken up to \\|c g0\\| (int
 delta_0^2)^{1/2} = 200, 50 with ``c0 != 0`` (delta_0 the continuous function of their span that is one at the origin, 1
 with an intercept), a ``ValueError`` beyond.
 
@@ -226,8 +227,8 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     Warns
     -----
     RuntimeWarning
-        Where the guard hands values to the old engines and, with ``verified=True``, where the second evaluation
-        differs (NaN is returned there; see Notes).
+        Where the guard trips (the value is then NaN with a fixed start or under regimes) and, with ``verified=True``,
+        where the second evaluation differs (NaN is returned there; see Notes).
 
     Raises
     ------

@@ -61,8 +61,8 @@ def shortcuts(on=None):
       method on these polynomials, with a last step on the method's distribution function.
 
     Which of them a call uses depends on its arguments alone, not on the calls before; a single argument of a law of the
-    second kind never uses one. ``verified=True``, a normal component, a quantile with ``x0`` or ``tol`` other than the
-    default and a fixed start far out use the method. Without the shortcuts every value comes from the method.
+    second kind never uses one. ``verified=True``, a normal component and a quantile with ``x0`` or ``tol`` other than
+    the default use the method. Without the shortcuts every value comes from the method.
 
     ``shortcuts()`` returns the setting; ``shortcuts(False)`` turns them off for every later call of all threads, and
     ``shortcuts(True)`` turns them on again. For one call `dist_cdf`, `dist_pdf`, `dist_quantile`, `dist_cdf_each`,

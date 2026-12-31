@@ -263,7 +263,7 @@ typedef struct det_vmodel {
     int np; double *L, *om2, *c;
     int Ne; int *bpos;
     int start, N; double v0, g0;
-    double *yb, *bq;                 /* N (the model by two sweeps: NULL) */
+    double *yb, *bq, cq;             /* N (the model by two sweeps: NULL but with a fixed start); the start in the denominator (bq, cq of model_gls_fixed) */
     double *A, *B, *Lx, *Dv;
     int r, rp, rm;
     double cmin;

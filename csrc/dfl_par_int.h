@@ -42,10 +42,9 @@ int par_quantiles_short(par_law *Q, int n, const double *p, double x0, double to
 typedef struct par_fit par_fit;
 par_fit **par_law_fit(par_law *Q, int which);        /* the law's fits: 0 of F, 1 of the density */
 void par_fit_free(par_fit *A);
-int par_law_farst(const par_law *Q);
 double par_law_c0(const par_law *Q);
 int par_classical_model(const dfl_design *D, int start, double gls);
-/* the number of values handed to the old engines by the guard (Q.neng) */
+/* the number of values not taken by the guard: handed to the old engines, or NaN (Q.neng) */
 int par_law_neng(const par_law *Q);
 /* (checks) Psi and dPsi/dL at om = sg e^L directly (psid; on the turning side S and A); the grid's size; the table's
  * unresolved tail */
@@ -69,6 +68,11 @@ void par_guardwhy(const par_law *Q, char *buf, size_t len);
  * default); chkmax, phimax the guard's thresholds of the nodes' checks (CHKMAX, PHIMAX; NaN: the defaults 1e-9 and 1e-8, or
  * those of -DPAR_CHKMAX, -DPAR_PHIMAX) */
 void par_test_set(int ncirc, double chkmax, double phimax);
+/* (tests only, as par_test_set) the guard's threshold of what a table leaves unresolved (UNRESMAX; NaN: the default 2e-8) */
+void par_test_unres(double unresmax);
+/* (checks) what a fixed start asks of the rules: the half periods of the rule in y, the panels an octave of the grid, those of its
+ * finest octave (nh, gsub, gmax of the law) */
+void par_law_rules(const par_law *Q, int *nh, int *gsub, int *gmax);
 /* (checks; not thread-safe, call between evaluations and empty the caches after it) the parts of the fast route: the transforms
  * at the grid's nodes by merged blocks, the table's values sixteen at a time, the values from the finished table in one loop;
  * all by default (-1), 0 the engine as it was before December 2026 */

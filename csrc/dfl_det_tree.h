@@ -31,10 +31,10 @@ typedef struct {
     double tau[DET_TREE_W];                     /* the arguments t = i tau (set by the caller) */
     int cap, K, *blk, *bj, *dg;                 /* the blocks taken, the jumps at their left ends, their degrees at this |t| */
     det_lc *M4, *ps; double *ls;                /* the transfer matrices (4 a block), Psi's vector (2 a block), its log scale */
-    det_lc *S, *A, *X, *Z, *q, *gq, *m; double *qs;
+    det_lc *S, *A, *X, *Z, *q, *gq, *m, *pw; double *qs;      /* (pw: 5 p for tree_eval) */
     int *qidx, *act;
     det_lc lw, b1, det, lD;                     /* lD: the result log D_V */
-    cdouble *Hm, *H0, *Q, *w1, *v1, *v2, *Sc, *Ac, *Xc;
+    cdouble *Hm, *H0, *Q, *w1, *v1, *v2, *Sc, *Ac, *Xc, *sb;
     cdouble *C;                                 /* the result: the coefficients of D(., t)/D_V(t) in s, r + 1 a lane */
     cdouble f0[DET_TREE_W], cf[DET_TREE_W], *Nc;        /* a fixed start: E exp(sU + tV) = D^{-1/2} exp{g0^2 (cf + s N(s)/P(s))}, N in Nc, max(r, 1) a lane */
 } det_twork;

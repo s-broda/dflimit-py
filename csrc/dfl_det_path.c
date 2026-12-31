@@ -924,13 +924,14 @@ static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double
     dfl_unlock(&CLOCK_);
     det_prep *P0 = det_prep_cached(D, gls, err, errlen);
     if (!P0) { free(lam); free(om); free(crc); return NULL; }
-    int bad = unfit && (P0->p > 12 || P0->gdeg > 7);
+    int one = nreg == 1, bad = unfit && one && (P0->p > 12 || P0->gdeg > 7);      /* (with regimes the blocks always apply) */
     det_model_ref *mr = bad ? NULL : mref_new(P0, start, g0, err, errlen);
     if (!mr) { if (bad) *unfit = 1; det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
     const det_prep *P = mr->Mo.P;        /* (det_vol_model) */
     if (unfit) {
-        bad = P->p > 12 || P->gdeg > 7;
-        if (start == 1) { bad |= mr->Mo.cq != 0 || mr->Mo.N != P->N; for (int i = 0; i < mr->Mo.N; i++) if (mr->Mo.bq[i] != 0) bad = 1; }
+        bad = one && (P->p > 12 || P->gdeg > 7);
+        if (start == 1) bad |= mr->Mo.N != P->N;
+        if (start == 1 && one) { bad |= mr->Mo.cq != 0; for (int i = 0; i < mr->Mo.N; i++) if (mr->Mo.bq[i] != 0) bad = 1; }
         if (bad) { *unfit = 1; dfl_lock(&CLOCK_); mref_unref_locked(mr); dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return NULL; }
     }
     det_vmodel *VM = calloc(1, sizeof *VM);
@@ -986,7 +987,10 @@ static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double
         memcpy(VM->A, P->A, (size_t) N * N * sizeof(double)); memcpy(VM->B, P->B, (size_t) N * N * sizeof(double));
         memcpy(VM->Lx, P->L, (size_t) N * r * sizeof(double)); memcpy(VM->Dv, P->Dv, r * sizeof(double));
         VM->r = r; VM->rp = P->rp; VM->rm = P->rm;
-        if (VM->start == 1) { VM->g0 = g0; VM->yb = malloc(imax(N, 1) * sizeof(double)); for (int i = 0; i < N; i++) VM->yb[i] = mr->Mo.yb[i]; }
+        if (VM->start == 1) {
+            VM->g0 = g0; VM->yb = malloc(imax(N, 1) * sizeof(double)); VM->bq = malloc(imax(N, 1) * sizeof(double)); VM->cq = mr->Mo.cq;
+            for (int i = 0; i < N; i++) { VM->yb[i] = mr->Mo.yb[i]; VM->bq[i] = mr->Mo.bq[i]; }
+        }
     }
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) {
@@ -1008,9 +1012,9 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
     return step_make(D, v, cr, start, 0.0, gls, NULL, err, errlen);
 }
 /* the model by two sweeps for the merged blocks (dfl_det_tree.c; blockmodel of DFPar.jl), of any number of regimes (v NULL:
- * one) and with a fixed start J(0) = g0 too (start = 1, its shift in yb); *VM NULL without an error where the blocks do not
- * apply: more than 12 trend functions, a degree above 7, or a fixed start in the denominator (GLS detrending,
- * model_gls_fixed) */
+ * one) and with a fixed start J(0) = g0 too (start = 1, its shift in yb, its part in the denominator, GLS detrending, in bq and
+ * cq); *VM NULL without an error where the blocks do not apply, which is with one regime only: more than 12 trend functions, a
+ * degree above 7, or a fixed start in the denominator (model_gls_fixed).  With regimes the blocks always apply */
 int det_tree_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, det_vmodel **VM, char *err, size_t errlen)
 {
     if (start == 1 && g0 == 0) start = 0;

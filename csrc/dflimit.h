@@ -646,9 +646,7 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     to 5 and c0 from -7 to c.  Those designs have at most two breaks; with two breaks or more the values could be wrong
  *     without a warning until 19 December 2026, when the coefficients of the start's numerator came to be taken from
  *     several circles (nodedata in dfl_par.c; the laws of that kind are in c/test/par_ref.txt).  At c = 4.5 and 5 some
- *     designs trip again and beyond c = 5 the tables of an intercept fail,
- *     and the old engines, to which the guard would hand such values, are documented to 3e-6 only there and refuse some
- *     cases.  A fixed start with gamma0 = 0 is the zero start.
+ *     designs trip again and beyond c = 5 the tables of an intercept fail.  A fixed start with gamma0 = 0 is the zero start.
  *   - There is no choice of method: o->method must be DFL_DET_AUTO (any other value is an error that says the option was
  *     removed); o->rule, o->phi, o->hfac (the rules of the old inversion on paths) apply to the check of verified = 1 only
  *     and are an error otherwise; o->n, o->ntail are an error.
@@ -659,15 +657,17 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     names the largest difference, both values, vtol and the number of such arguments (until 19 December 2026 the
  *     formula's value was returned with the warning); a quantile whose check fails is NaN.  Where the old engines refuse
  *     the case, an error ("there is no second evaluation").
- *   - The guard: where the method leaves its table of Psi unresolved beyond 5e-9 (a few fixed starts with a large
- *     |c gamma0|), or, with a fixed start, where the exponent s N(s)/P(s) from the coefficients stored at a node differs
+ *   - The guard: where the method leaves its table of Psi unresolved beyond 2e-8 (a few fixed starts with a large
+ *     gamma0, most of them above the unit root), or, with a fixed start, where the exponent s N(s)/P(s) from the coefficients stored at a node differs
  *     from the direct evaluation by more than 1e-9 or the transform from them has a modulus above exp(1e-8) (the nodes'
  *     checks at s = +-i u from below the smallest pole to far beyond the largest, at the set-up of the law; they cost 4 to 6
- *     per cent of the set-up of a law with a fixed start and nothing otherwise), the value is taken from the old engines
- *     by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
+ *     per cent of the set-up of a law with a fixed start and nothing otherwise), the value is NaN with a fixed start or with
+ *     regimes, and otherwise taken from the old engines by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
  *     where the classical one refuses), with a warning that names the case and the check that failed; where the inversion
- *     on paths has no value either, NaN with a second warning.  A fixed start under regimes, and one under GLS detrending
- *     with a trend function that does not vanish at the origin, are not handed on: NaN with a warning.
+ *     on paths has no value either, NaN with a second warning.  With a fixed start the guard trips above the unit root with a
+ *     large gamma0 (from 20 at c = 2 to 4, from 40 at c = 0.5), with c0 > 0 and an intercept or a trend from |c gamma0| of
+ *     about 300, with no deterministic terms, c0 not zero and gamma0 from about 45, and in single cases with GLS detrending
+ *     or regimes.
  *   - GLS detrending with a fixed start and a trend function that does not vanish at the origin (the start is then in the
  *     denominator) takes |c gamma0| (int delta_0^2)^{1/2} up to 200, and up to 50 with c0 != 0, delta_0 the function of the
  *     span that is one at the origin (1 with an intercept; with regimes the largest |c| and gamma0/omega_1); an error beyond.
@@ -713,7 +713,8 @@ int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, doub
 int dfl_det_dist_each(int kind, int n, const dfl_design *const *D, const double *x, const double *c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
 int dfl_det_quantile_each(int n, const dfl_design *const *D, const double *p, const double *c, const dfl_det_opts *o, double *q, char *err, size_t errlen);
 /* the guard's count: the values that the cached law of (D, c, o: c0, the start, gamma0, gls, vol) has handed to the old
- * engines so far (Q.neng of DFPar.jl), or -1 where that law is not in the cache (as a law whose values come from fixed coefficients, dfl_set_shortcuts); a caller takes the difference around a
+ * engines so far or left at NaN (Q.neng of DFPar.jl), or -1 where that law is not in the cache (as a law whose values come from
+ * fixed coefficients, dfl_set_shortcuts); a caller takes the difference around a
  * call of dfl_det_dist or dfl_det_quantile (the law of a call is the last one used, never dropped by its own call) */
 int dfl_det_par_handed(const dfl_design *D, double c, const dfl_det_opts *o);
 /* the old function: Newton's method from x0 (NaN: -2) to tol (1e-9), the safeguarded search where it does not converge */
@@ -805,7 +806,7 @@ int dfl_det_msb_quantile_start(const dfl_design *D, double p, double c, double g
  * constant, so the value at x is the formula along parabolas at x/rho with the transform on the line Im om = (1 - rho^2)/
  * (2 rho^2), on which it is the Poisson average of the real-axis transform that the law of tau_c0 tabulates (dfl_par.c; a
  * first value costs the law's tables and the shifted ones, a further one microseconds; where a real table is not resolved,
- * the normal average on the old engines with a warning); DFL_DET_AUTO takes it wherever the formula covers the law (c from
+ * the normal average on the old engines, or NaN with a fixed start, with a warning); DFL_DET_AUTO takes it wherever the formula covers the law (c from
  * -550 to 12, to 4 with a fixed start, to -1e-4 with a stationary start; every rho, c0 and start), and outside that range
  * and with verified = 1 the rule of before: the inversion on two lines (DFL_DET_LINES) for 0.1 <= rho^2 <= 0.99 with a zero
  * or stationary start at c <= 0, the normal average on the old engines (DFL_DET_MIXTURE) otherwise.  verified = 1 computes

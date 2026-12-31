@@ -528,9 +528,9 @@ static void cr_str(char *buf, size_t len, int k, const double *cr, int vec)
  * model by two sweeps (det_step_model, dfl_det_step.c), whose cost is linear in the number of regimes; the same statistic and
  * the same values to rounding.  The variants: the one-step regression, GLS detrending (o->gls = cbar) and the statistic that
  * detrends first (D->first = 1), each with a zero or a stationary start (that of the first regime).  A fixed start with more
- * than one regime is taken with fixed = 1, as the formula along parabolas calls it (par_law_build), always as the first model;
- * (fixed = 3: the model by two sweeps whatever the number of regimes and with a fixed start too, where the merged blocks of
- * dfl_det_tree.c apply, det_tree_model); its inversion on the engine's paths is not dependable under regimes, and the other callers are refused (VOL_FIXED_MSG) */
+ * than one regime is taken with fixed = 1, always as the first model, and with fixed = 3 (the formula along parabolas,
+ * par_law_build) every path of regimes as the model by two sweeps for the merged blocks of dfl_det_tree.c, det_tree_model); its
+ * inversion on the engine's paths is not dependable under regimes, and the other callers are refused (VOL_FIXED_MSG) */
 int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, int fixed, det_vmodel **VM, double *c1, char *err, size_t errlen)
 {
     const dfl_vol *v = o->vol;

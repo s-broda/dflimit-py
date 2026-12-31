@@ -4,7 +4,7 @@
  * dfl_engine_icdf and their _ext forms call (dfl_det_route.c).  One method for every design, c and c0: no choice of method
  * or engine; c <= DFL_PAR_CMAX = 12; verified = 1 a second evaluation by the old checked engines (NaN where the two differ by
  * more than vtol); the guard (a table left unresolved, or with a fixed start the nodes' checks failed) hands values to the
- * old engines by a fixed rule with a warning.  The old functions are dfl_det_dist_old,
+ * old engines by a fixed rule with a warning, or with a fixed start or regimes returns NaN with a warning.  The old functions are dfl_det_dist_old,
  * dfl_det_quantile_old (dfl_det_api.c) and the router's _old functions. */
 #include "dfl_par_int.h"
 
@@ -19,11 +19,12 @@ static const char *case_name(int model, int stat)
 /* the start of the arguments: a fixed start with gamma0 = 0 is the zero start */
 static int norm_start(int start, double gamma0) { return start == DFL_START_FIXED && gamma0 == 0 ? DFL_START_ZERO : start; }
 
-/* ---- the guard (handval of DFPar.jl): the classical (low-rank) engine for a classical design, the general engine's
- * inversion on paths otherwise or where the classical one refuses; a warning (once a call) that names the case and which of
- * the guard's checks failed (par_guardwhy); where the inversion on paths has no value either (NaN), NaN with a second
- * warning (once a call).  A fixed start under regimes, or under GLS detrending where it is in the denominator: NaN with a
- * warning ---- */
+/* ---- the guard (handval of DFPar.jl): NaN with a fixed start or with regimes, with a warning (once a call) that names the case
+ * and which of the guard's checks failed (par_guardwhy); otherwise the classical (low-rank) engine for a classical design, the
+ * general engine's inversion on paths for the others or where the classical one refuses, with a warning too, and where the
+ * inversion on paths has no value either (NaN), NaN with a second warning.  With a fixed start the old engines are no
+ * reference where the guard trips: under regimes they do not compute the law, above the unit root and far from zero they are
+ * off by up to 0.06 or fail without a sign ---- */
 /* (the old engines' part of the guard, one call at a time: HANDLOCK) */
 static dfl_lock_t HANDLOCK = DFL_LOCK_INIT;
 static int hand_engine(int kind, double q, double *v, const char *head, const char *why, const dfl_design *D, double c, double c0, int st, int start,
@@ -39,8 +40,7 @@ static int hand_engine(int kind, double q, double *v, const char *head, const ch
     dfl_det_opts o; dfl_det_defaults(&o);
     o.c0 = c0; o.start = start; o.gamma0 = gamma0; o.gls = gls; o.vol = vol;
     if (dfl_det_dist_old(kind, D, 1, &q, c, &o, v, err, errlen)) return 1;
-    det_warn("%s: the formula along parabolas %s here, and values are taken from the general engine's inversion on paths%s", head, why,
-             st == DFL_START_FIXED && !vol && c > 0 ? " (documented to 3.2e-6 only for a fixed start above the unit root)" : "");
+    det_warn("%s: the formula along parabolas %s here, and values are taken from the general engine's inversion on paths", head, why);
     /* (the inversion on paths can fail where the formula's guard trips: then there is no value, and a warning says so; once a
      * call, at the first such x) */
     if (isnan(*v)) {
@@ -64,16 +64,14 @@ int par_hand(par_law *Q, int kind, double q, double *v, char *err, size_t errlen
     if (c0 != 0 && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", c0 = %g", c0);
     if (st != DFL_START_ZERO && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", start = %s", st == DFL_START_STAT ? "stationary" : "fixed");
     if (st == DFL_START_FIXED && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gamma0 = %g", gamma0);
-    /* (a fixed start under regimes, or with GLS detrending in the denominator (kappa = 0, lam = 1/2): the inversion on paths
-     * does not compute the first and fails for the second where the guard trips, so there is no value) */
-    double lam; par_law_info(Q, NULL, NULL, &lam, NULL, NULL, NULL);
-    if (st == DFL_START_FIXED && (vol || (!isnan(gls) && lam == 0.5))) {
+    par_law_count(Q);
+    int regs = vol && vol->nreg > 1;
+    if (st == DFL_START_FIXED || regs) {
         if (!isnan(gls) && k < (int) sizeof head) k += snprintf(head + k, sizeof head - k, ", gls = %g", gls);
         det_warn("%s%s: the formula along parabolas %s here; NaN is returned", head, vol ? ", with regimes" : "", why);
         *v = NAN;
         return 0;
     }
-    par_law_count(Q);
     dfl_lock(&HANDLOCK);
     int rc = hand_engine(kind, q, v, head, why, D, c, c0, st, start, gamma0, gls, model, vol, err, errlen);
     dfl_unlock(&HANDLOCK);
