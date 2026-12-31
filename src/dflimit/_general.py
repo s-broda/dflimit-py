@@ -1,5 +1,5 @@
 """The general engine's functions of a design (the names of DFLimit.jl): the t-ratio (dist_cdf, dist_pdf,
-dist_quantile, dist_moments), the coefficient statistic (coef_pdf, coef_quantile, coef_cdf_gp), local power, the
+dist_quantile, dist_moments; dist_cdf_each, dist_quantile_each for many laws in one call), the coefficient statistic (coef_pdf, coef_quantile, coef_cdf_gp), local power, the
 linear form U - aV and the law of V (lin_cdf, lin_pdf, lin_quantile, v_cdf, v_pdf), ADFmax (adfmax_quantile), regions
 (region_prob), and the companions: the point-optimal statistic (pt_*), the LM statistic (lm_*), MZ_alpha (mza_*) and
 MSB (msb_*); empty_caches.  The distribution function of the coefficient statistic and of ADFmax, ADFmax's density and
@@ -10,15 +10,16 @@ The engine is csrc/dfl_det_*.c: the joint moment generating function of numerato
 determinant, and the inversion formula on paths around its singularities in the first argument.
 """
 import math
+import re
 from collections.abc import Mapping
 
 import numpy as np
 
 from . import _engine
 from ._design import Design
-from ._ext import RHO_DOC, VOL_DOC, ext_active, ext_args
+from ._ext import RHO_DOC, SHORT_DOC, VOL_DOC, VolPath, ext_active, ext_args
 from ._route import design_text, engine_of, gls_value, removed_args, route_tuple, route_x, spec_of, start_code, warn_lines
-from ._utils import Result, dfl_flag, dfl_imethod, dfl_num, dfl_posint, dfl_real, dfl_shape, engine_call, f64, fill_doc
+from ._utils import Result, dfl_flag, dfl_imethod, dfl_num, dfl_posint, dfl_real, dfl_shape, dfl_short, engine_call, f64, fill_doc
 
 # the operations of _engine.det (det_run in _engine.c)
 (DET_CDF, DET_PDF, DET_COEF_CDF, DET_COEF_PDF, DET_COEF_GP, DET_LIN_CDF, DET_LIN_PDF, DET_ADF_CDF, DET_ADF_PDF, DET_LPOW,
@@ -70,7 +71,7 @@ def _design(D):
     return D._tuple()
 
 
-def _opts(c0=0.0, start=None, gamma0=0.0, gls=None, verified=False, method=None, rule=None, ext=None):
+def _opts(c0=0.0, start=None, gamma0=0.0, gls=None, verified=False, method=None, rule=None, ext=None, short=-1):
     g0 = dfl_num(gamma0, "gamma0")
     s = start_code(start, g0, "gamma0")
     o = (dfl_num(c0, "c0"), s, g0 if s == 1 else 0.0, gls_value(gls), dfl_flag(verified, "verified"))
@@ -81,7 +82,11 @@ def _opts(c0=0.0, start=None, gamma0=0.0, gls=None, verified=False, method=None,
         return o
     o = o + (0 if rule is None else _grule(rule),)
     # (the extensions of the limit, ext_args: rho and the volatility path)
-    return o if ext is None or not ext_active(ext[1], ext[2]) else o + (ext[1], ext[2])
+    if ext is not None and ext_active(ext[1], ext[2]):
+        o = o + (ext[1], ext[2])
+    elif short >= 0:
+        o = o + (1.0, None)
+    return o if short < 0 else o + (short,)
 
 
 _GRULES = {"auto": 0, "present": 1, "thin": 2, "inner": 3, "outer": 4, "fine": 5, "finestep": 6}
@@ -165,7 +170,8 @@ KW_DOC = """**kw
 PAR_NOTES_DOC = """The distribution function, density and quantiles are computed by the formula along parabolas, one method for
     every design, start, ``c`` and ``c0`` (see `ltratio_cdf`, Notes, "Method"): ``c`` must be at most 12 (every ``c``
     of a volatility path; at most 4 with a fixed start, ``gamma0 != 0``) and at least -550; the laws built are kept in a cache (`empty_caches`), and a vector of points
-    is spread over the threads. A normal component (``rho != 1``) goes through the old general engine's functions,
+    is spread over the threads. By default two shortcuts take the method's place for the three laws without a parameter and
+    for many arguments of one law (`dflimit.shortcuts`). A normal component (``rho != 1``) goes through the old general engine's functions,
     whose ``method`` "auto" takes the same formula with the shift of the argument wherever it covers the law."""
 
 
@@ -205,8 +211,10 @@ def _quantiles(op, D, p, c, opts, *par):
     return dfl_shape(_call(op, D, a.ravel(), c, opts, *par).copy(), a)
 
 
-@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
-def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1, **kw):
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC,
+          short=SHORT_DOC)
+def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1,
+             shortcuts=None, **kw):
     """Distribution function of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
     The limit (U - c0 V)/sqrt(V) of the t-ratio of phi = phi0 = 1 + c0/n in the regression of y_t on d(t/n) and
@@ -224,6 +232,7 @@ def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     {rule}
     {vol}
     {rho}
+    {short}
 
     Returns
     -------
@@ -254,15 +263,18 @@ def dist_cdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     0.43011...
     """
     method, _ = removed_args("dist_cdf", rho, kw, engine=False)
+    sc = dfl_short(shortcuts)
     if float(rho) != 1:
         return _dist_cdf_old(D, x, c, c0=c0, start=start, gamma0=gamma0, gls=gls, verified=verified, method=method, rule=rule,
                              vol=vol, rho=rho)
     e = ext_args(vol, 1.0, c, "dist_cdf")
-    return _values(DET_CDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e))
+    return _values(DET_CDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e, sc))
 
 
-@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
-def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1, **kw):
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC,
+          short=SHORT_DOC)
+def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None, rho=1,
+             shortcuts=None, **kw):
     """Density of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
     For a design whose numerator has rank one (no deterministic terms, GLS detrending) with ``c0 > 0`` the density is
@@ -281,6 +293,7 @@ def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     {rule}
     {vol}
     {rho}
+    {short}
 
     Returns
     -------
@@ -307,16 +320,18 @@ def dist_pdf(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False,
     0.142477...
     """
     method, _ = removed_args("dist_pdf", rho, kw, engine=False)
+    sc = dfl_short(shortcuts)
     if float(rho) != 1:
         return _dist_pdf_old(D, x, c, c0=c0, start=start, gamma0=gamma0, gls=gls, verified=verified, method=method, rule=rule,
                              vol=vol, rho=rho)
     e = ext_args(vol, 1.0, c, "dist_pdf")
-    return _values(DET_PDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e))
+    return _values(DET_PDF, D, x, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e, sc))
 
 
-@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC)
+@fill_doc(opts=OPTS_DOC, verified=PAR_VERIFIED_DOC, notes=PAR_NOTES_DOC, kw=KW_DOC, rule=PAR_RULE_DOC, vol=VOL_DOC, rho=RHO_DOC,
+          short=SHORT_DOC)
 def dist_quantile(D, p, c=0, *, x0=None, tol=None, c0=0, start=None, gamma0=0, gls=None, verified=False, rule="auto", vol=None,
-                  rho=1, **kw):
+                  rho=1, shortcuts=None, **kw):
     """Quantiles of the limit of the Dickey-Fuller t-ratio for a design, by the formula along parabolas.
 
     A bracket by doubling steps from ``x0``, then Newton's method on `dist_cdf` with `dist_pdf`, safeguarded by
@@ -338,6 +353,7 @@ def dist_quantile(D, p, c=0, *, x0=None, tol=None, c0=0, start=None, gamma0=0, g
     {kw}
     {vol}
     {rho}
+    {short}
 
     Returns
     -------
@@ -359,13 +375,246 @@ def dist_quantile(D, p, c=0, *, x0=None, tol=None, c0=0, start=None, gamma0=0, g
     array([-4.625894..., -4.072544..., -3.782146...])
     """
     method, _ = removed_args("dist_quantile", rho, kw, engine=False)
+    sc = dfl_short(shortcuts)
     if float(rho) != 1:
         # (a normal component: the old function with the arguments given, its own defaults otherwise)
         return _dist_quantile_old(D, p, c, x0=-2 if x0 is None else x0, tol=1e-9 if tol is None else tol, c0=c0, start=start,
                                   gamma0=gamma0, gls=gls, method=method, rule=rule, vol=vol, rho=rho)
     e = ext_args(vol, 1.0, c, "dist_quantile")
-    return _quantiles(DET_Q, D, p, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e),
+    return _quantiles(DET_Q, D, p, e[0], _opts(c0, start, gamma0, gls, verified, "auto", rule, e, sc),
                       -1.5 if x0 is None else dfl_num(x0, "x0"), 1e-11 if tol is None else dfl_num(tol, "tol"))
+
+
+# ---------- many laws in one call: one thread a law ----------
+EACH_DOC = """\
+D : Design, or a sequence of Designs
+    The design.
+{x}
+c : float, or a sequence, default 0
+    The local-to-unity parameter, phi = 1 + c/n. An element that is itself a sequence has one value per regime of the
+    law's volatility path.
+c0 : float, or a sequence of floats, default 0
+    The local null value, phi0 = 1 + c0/n.
+start : {None, "zero", "fixed", "stationary"}, optional
+    The start, the same for all laws (`dist_cdf`; ``None``: ``"fixed"`` for the laws with ``gamma0 != 0``, ``"zero"``
+    for the others).
+gamma0 : float, or a sequence of floats, default 0
+    The fixed start.
+gls : float, or a sequence, optional
+    GLS detrending at cbar = ``gls`` < 0; an element ``None`` is least squares detrending.
+vol : VolPath, or a sequence, optional
+    The volatility path (`volpath`, `variance_profile`); an element ``None`` is a law without one.
+""" + SHORT_DOC
+
+EACH_NOTES_DOC = """\
+The values are those of the calls one law at a time, all points of a law in one call. Equal laws are computed once.
+The laws are spread over the worker threads (`ltratio_threads`), one thread a law; up to eight different laws stay in the
+engine's cache, more do not enter it (`empty_caches`). A normal component (``rho``) and ``verified`` are not taken."""
+
+
+def _is_seq(v):
+    """Whether v is a sequence with an element a law (a list, a tuple, a range, an array of one dimension or more, a
+    pandas Series, ...), not one value for all."""
+    if v is None or isinstance(v, (str, bytes, Mapping, Design, VolPath)):
+        return False
+    if isinstance(v, np.ndarray):
+        return v.ndim > 0
+    return hasattr(v, "__len__") and hasattr(v, "__iter__")
+
+
+def _each_numbers(v, name, n):
+    """The n numbers of an argument: one for all, or one a law."""
+    if not _is_seq(v):
+        return np.full(n, dfl_num(v, name))
+    return np.array([dfl_num(e, name) for e in v], dtype=np.float64)
+
+
+def _each_unique(v, n, conv):
+    """An argument that is an object: the converted distinct objects (by identity) and the index of each law's."""
+    if not _is_seq(v):
+        return [conv(v)], [0] * n
+    objs, pos, idx = [], {}, []
+    for e in v:
+        k = pos.get(id(e))
+        if k is None:
+            k = pos[id(e)] = len(objs)
+            objs.append(conv(e))
+        idx.append(k)
+    return objs, idx
+
+
+def _dist_each(fn, kind, D, x, c, c0, start, gamma0, gls, vol, shortcuts):
+    """dist_cdf_each (kind 2) and dist_quantile_each (kind 0): the arguments as those of DFLimit.jl, one value for all laws
+    or a sequence with an element a law."""
+    name, sc = "x" if kind else "p", dfl_short(shortcuts)
+    # (an iterable of the caller is read once: a sequence becomes a list, an array stays)
+    D, x, c, c0, gamma0, gls, vol = (list(v) if _is_seq(v) and not isinstance(v, np.ndarray) else v
+                                     for v in (D, x, c, c0, gamma0, gls, vol))
+    lens = [len(v) for v in (D, x, c, c0, gamma0, gls, vol) if _is_seq(v)]
+    if not lens:
+        raise ValueError(f"{fn}: at least one argument must be a sequence, with an element a law")
+    n = lens[0]
+    for m in lens:
+        if m != n:
+            raise ValueError(f"{fn}: the sequences must have one length, an element a law; there are lengths {n} and {m}")
+    # the arguments of the laws: numbers, or (kind 2) a vector for each law; owner: the law of each value
+    nested = kind != 0 and _is_seq(x) and any(_is_seq(e) for e in x)
+    rows = None
+    if nested:
+        rows = [dfl_real(e, name) for e in x]
+        if any(r.ndim != 1 for r in rows):
+            raise ValueError(f"{fn}: the elements of x must all be numbers or all be vectors of numbers")
+        xs = np.concatenate(rows)
+        owner = np.repeat(np.arange(n), [r.size for r in rows])
+    else:
+        xs = dfl_real(x, name)
+        if xs.ndim > 1:
+            raise ValueError(f"{fn}: the elements of {name} must be numbers")
+        xs = xs if xs.ndim else np.full(n, float(xs))
+        owner = None
+    # the laws
+    dt, di = _each_unique(D, n, _design)
+    c0v, g0v = _each_numbers(c0, "c0", n), _each_numbers(gamma0, "gamma0", n)
+    st = [start_code(start, g, "gamma0") for g in g0v]
+    glv = np.array([gls_value(e) for e in gls] if _is_seq(gls) else [gls_value(gls)] * n, dtype=np.float64)
+    cv, vb, vi, pos = np.empty(n), [], [], {}
+    for i in range(n):
+        ci, V = c[i] if _is_seq(c) else c, vol[i] if _is_seq(vol) else vol
+        if V is None or _is_seq(ci):
+            cv[i], _, b = ext_args(V, 1.0, ci, fn)
+            key = None
+        else:                                              # (a path that many laws share is converted once)
+            if not isinstance(V, VolPath):
+                raise TypeError("vol must be a volatility path, volpath(breaks, omega)")
+            cv[i], key = dfl_num(ci, "c"), id(V)
+            b = None if key in pos else V._vec()
+        if b is not None:
+            vb.append(b)
+            if key is not None:
+                pos[key] = len(vb) - 1
+        vi.append(pos[key] if key is not None else len(vb) - 1 if b is not None else -1)
+    law = [np.array(di, dtype=np.intc), cv, c0v, np.array(st, dtype=np.intc), np.where(np.array(st) == 1, g0v, 0.0), glv,
+           np.array(vi, dtype=np.intc)]
+    if owner is not None:
+        law = [a[owner] for a in law]
+    di, cv, c0v, st, g0v, glv, vi = (a.tobytes() for a in law)
+    try:
+        out, w = _engine.each(kind, tuple(dt), di, xs.astype(np.float64).tobytes(), cv, c0v, st, g0v, glv, tuple(vb), vi, sc)
+    except ValueError as e:
+        # (the engine names the value, which is a law's or, with a vector for each law, one of its several)
+        m, Di = str(e), None if _is_seq(D) else D
+        k = re.search(r"\(law (\d+) of \d+\)$", m)
+        if k:
+            j = int(k[1]) - 1 if owner is None else int(owner[int(k[1]) - 1])
+            m, Di = f"{m[:k.start()]}(law {j + 1} of {n})", D[j] if _is_seq(D) else D
+        raise ValueError(design_text(m, Di)) from None
+    warn_lines(w)
+    out = f64(out).copy()
+    if not nested:
+        return out
+    if isinstance(x, np.ndarray) and x.ndim == 2:
+        return out.reshape(x.shape)
+    return np.split(out, np.cumsum([r.size for r in rows])[:-1])
+
+
+@fill_doc(each=EACH_DOC.replace("{x}", """\
+x : float, or a sequence
+    The point. ``-inf``, ``inf`` and ``nan`` give 0, 1 and ``nan``. An element may itself be a vector of points (the same
+    points ``xs`` for each of N laws: ``[xs] * N``), and so may be the rows of a two-dimensional array."""),
+          notes=EACH_NOTES_DOC)
+def dist_cdf_each(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, vol=None, shortcuts=None):
+    """Distribution functions of many laws in one call, the laws spread over the threads.
+
+    `dist_cdf` for N laws: ``D``, ``x``, ``c``, ``c0``, ``gamma0``, ``gls`` and ``vol`` are each one value for all laws,
+    or a sequence of length N whose i-th element belongs to the i-th law; at least one is a sequence. So
+    ``dist_cdf_each(D, tau, 0, vol=paths)`` has the p-values of many series, each with its own variance path, and
+    ``dist_cdf_each(D, cv, np.linspace(-30, 0, 61))`` the power curve of the test with the critical value ``cv``.
+
+    Parameters
+    ----------
+    {each}
+
+    Returns
+    -------
+    numpy.ndarray or list of numpy.ndarray
+        The N values. With a vector of points for each law, a list of N arrays, or for a two-dimensional array ``x`` an
+        array of its shape.
+
+    Raises
+    ------
+    ValueError
+        If no argument is a sequence, if their lengths differ, or if a law is refused (the message names the first, counted
+        from 1).
+
+    Warns
+    -----
+    RuntimeWarning
+        Where the engine reports that one evaluation may be inaccurate.
+
+    See Also
+    --------
+    dist_cdf, dist_quantile_each, variance_profile
+
+    Notes
+    -----
+    {notes}
+
+    Examples
+    --------
+    >>> from dflimit import dist_cdf_each, perron, trend
+    >>> dist_cdf_each(trend(0), -2.861542, [-10, -5, 0])          # the power of the 5% test with an intercept
+    array([0.303765..., 0.116521..., 0.050003...])
+    >>> dist_cdf_each([trend(1), perron("C", 0.3)], [-3.41, -4.07])     # two designs, each with its own point
+    array([0.050059..., 0.050327...])
+    """
+    return _dist_each("dist_cdf_each", 2, D, x, c, c0, start, gamma0, gls, vol, shortcuts)
+
+
+@fill_doc(each=EACH_DOC.replace("{x}", """\
+p : float, or a sequence of floats
+    The probability, in (0, 1)."""), notes=EACH_NOTES_DOC)
+def dist_quantile_each(D, p, c=0, *, c0=0, start=None, gamma0=0, gls=None, vol=None, shortcuts=None):
+    """Quantiles of many laws in one call, the laws spread over the threads.
+
+    `dist_quantile` for N laws, with its default ``x0`` and ``tol``: ``D``, ``p``, ``c``, ``c0``, ``gamma0``, ``gls`` and
+    ``vol`` are each one value for all laws, or a sequence of length N whose i-th element belongs to the i-th law; at least
+    one is a sequence. So ``dist_quantile_each(D, 0.05, 0, vol=paths)`` has a critical value for each variance path.
+
+    Parameters
+    ----------
+    {each}
+
+    Returns
+    -------
+    numpy.ndarray
+        The N quantiles.
+
+    Raises
+    ------
+    ValueError
+        If no argument is a sequence, if their lengths differ, or if a law is refused (the message names the first, counted
+        from 1).
+
+    Warns
+    -----
+    RuntimeWarning
+        Where the engine reports that one evaluation may be inaccurate.
+
+    See Also
+    --------
+    dist_quantile, dist_cdf_each
+
+    Notes
+    -----
+    {notes}
+
+    Examples
+    --------
+    >>> from dflimit import dist_quantile_each, trend
+    >>> dist_quantile_each(trend(1), [0.01, 0.05, 0.10])
+    array([-3.958684..., -3.410453..., -3.127021...])
+    """
+    return _dist_each("dist_quantile_each", 0, D, p, c, c0, start, gamma0, gls, vol, shortcuts)
 
 
 def _dist_cdf_old(D, x, c=0, *, c0=0, start=None, gamma0=0, gls=None, verified=False, method="auto", rule="auto", vol=None, rho=1):

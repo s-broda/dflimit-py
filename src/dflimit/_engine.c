@@ -306,10 +306,11 @@ static PyObject *design_out(const dfl_design *D)
  * held (PyMem_Free). */
 static _Thread_local dfl_vol VOLP;
 static _Thread_local double *VOLCOPY;
-static int vol_in(PyObject *vb, const dfl_vol **vol)
+/* the path of the bytes vb into V: *vol is V or, without a path, NULL; *copy receives the aligned copy, if one was made, which
+ * the caller frees with PyMem_Free after the engine call */
+static int vol_parse(PyObject *vb, dfl_vol *V, double **copy, const dfl_vol **vol)
 {
-    *vol = NULL;
-    PyMem_Free(VOLCOPY); VOLCOPY = NULL;
+    *vol = NULL; *copy = NULL;
     if (vb == NULL || vb == Py_None) return 0;
     int m = 0; double *vc = NULL;
     const double *v = in_doubles(vb, "the volatility path", &m, &vc);
@@ -320,13 +321,18 @@ static int vol_in(PyObject *vb, const dfl_vol **vol)
         if (nreg != v[0] || !(rest == 0 || rest == nreg)) { PyErr_SetString(PyExc_ValueError, "the volatility path: nreg, the break dates, the standard deviations and the c of the regimes"); rc = -1; }
         else {
             const double *q = v + 1;
-            VOLP.nreg = nreg; VOLP.breaks = q; VOLP.omega = q + (nreg - 1); VOLP.c = rest ? q + (2 * nreg - 1) : NULL;
-            *vol = &VOLP;
-            VOLCOPY = vc; vc = NULL;
+            V->nreg = nreg; V->breaks = q; V->omega = q + (nreg - 1); V->c = rest ? q + (2 * nreg - 1) : NULL;
+            *vol = V;
+            *copy = vc; vc = NULL;
         }
     }
     PyMem_Free(vc);
     return rc;
+}
+static int vol_in(PyObject *vb, const dfl_vol **vol)
+{
+    PyMem_Free(VOLCOPY); VOLCOPY = NULL;
+    return vol_parse(vb, &VOLP, &VOLCOPY, vol);
 }
 /* the options of the general engine: the tuple (c0, start, gamma0, gls, verified), (c0, start, gamma0, gls, verified,
  * method) or (c0, start, gamma0, gls, verified, method, rule), gls NaN for least squares, method 0 auto, 1 the line
@@ -335,14 +341,14 @@ static int vol_in(PyObject *vb, const dfl_vol **vol)
  * 4 outer, 5 fine, 6 finestep), then the extensions of the limit: rho (1 none) and the volatility path (vol_in; None) */
 static int detopts_in(PyObject *t, dfl_det_opts *o)
 {
-    int start, verified, method = DFL_DET_AUTO, rule = DFL_RULE_AUTO;
+    int start, verified, method = DFL_DET_AUTO, rule = DFL_RULE_AUTO, sc = -1;
     double c0, g0, gls, rho = 1;
     PyObject *vb = NULL;
     dfl_det_defaults(o);
-    if (!PyTuple_Check(t)) { PyErr_SetString(PyExc_TypeError, "the options must be a tuple (c0, start, gamma0, gls, verified[, method[, rule[, rho[, vol]]]])"); return -1; }
-    if (!PyArg_ParseTuple(t, "diddi|iidO:opts", &c0, &start, &g0, &gls, &verified, &method, &rule, &rho, &vb)) return -1;
+    if (!PyTuple_Check(t)) { PyErr_SetString(PyExc_TypeError, "the options must be a tuple (c0, start, gamma0, gls, verified[, method[, rule[, rho[, vol[, shortcuts]]]]])"); return -1; }
+    if (!PyArg_ParseTuple(t, "diddi|iidOi:opts", &c0, &start, &g0, &gls, &verified, &method, &rule, &rho, &vb, &sc)) return -1;
     o->c0 = c0; o->start = start; o->gamma0 = g0; o->gls = gls; o->verified = verified != 0; o->method = method; o->rule = rule;
-    o->rho = rho;
+    o->rho = rho; o->shortcuts = sc;
     return vol_in(vb, &o->vol);
 }
 
@@ -387,6 +393,10 @@ static void warn_take(warn_t *w)
 }
 /* the call stmt with the warnings reset before and collected after it, under the engine lock without the GIL */
 #define WARN_CALL(stmt, w) ENGINE_CALL(warn_reset(); stmt; warn_take(w))
+/* the same for a call without dfl_det_opts, with the shortcuts sc of this call (1 on, 0 off, -1 as set for the process): the
+ * switch of the thread, set and set back on the thread of the call before the engine lock is released (the engine reports an
+ * error by its return code, so that stmt always comes back) */
+#define SHORT_CALL(sc, stmt, w) WARN_CALL(dfl_shortcuts_thread(sc); stmt; dfl_shortcuts_thread(-1), w)
 
 /* the C int values of the bytes object b (ndarray.tobytes() of an intc array) into a new PyMem array */
 static int *in_ints(PyObject *b, const char *name, int *n)
@@ -665,6 +675,62 @@ done:
     PyMem_Free(out); PyMem_Free(xc); design_release(&a);
     return res;
 }
+/* each(kind, designs, idesign, x, c, c0, start, gamma0, gls, vols, ivol[, shortcuts]) -> (bytearray out, warning): many laws in one call, one
+ * thread a law (dfl_det_dist_each with kind 2, the distribution function, or 1, the density; dfl_det_quantile_each with kind 0,
+ * x the probabilities).  designs a tuple of design tuples and vols a tuple of volatility paths (vol_parse), which the n elements
+ * name by the C ints idesign and ivol (-1: no path); x, c, c0, gamma0 and gls the bytes of n doubles, start of n C ints */
+static PyObject *py_each(PyObject *self, PyObject *args)
+{
+    static const char *const names[5] = {"x", "c", "c0", "gamma0", "gls"};
+    PyObject *dt, *idb, *vb[5], *sb, *vt, *ivb, *res = NULL;
+    int kind, n = 0, m, rc = 0, sc = -1, *idx = NULL, *ivol = NULL, *st = NULL;
+    const double *v[5]; double *copy[5] = {NULL, NULL, NULL, NULL, NULL}, *out = NULL, **vc = NULL;
+    design_arg *a = NULL; const dfl_design **Dp = NULL; dfl_det_opts *o = NULL; dfl_vol *V = NULL; const dfl_vol **Vp = NULL;
+    Py_ssize_t nd, nv, na = 0, nc = 0;
+    char err[ERRLEN] = "";
+    warn_t w = {"", ""};
+    if (!PyArg_ParseTuple(args, "iO!OOOOOOOO!O|i:each", &kind, &PyTuple_Type, &dt, &idb, &vb[0], &vb[1], &vb[2], &sb, &vb[3], &vb[4],
+                          &PyTuple_Type, &vt, &ivb, &sc)) return NULL;
+    nd = PyTuple_Size(dt); nv = PyTuple_Size(vt);
+    if (nd < 0 || nv < 0) return NULL;
+    if (nd > INT_MAX / 2 || nv > INT_MAX / 2) { PyErr_SetString(PyExc_ValueError, "too many laws"); return NULL; }
+    if ((idx = in_ints(idb, "idesign", &n)) == NULL) goto done;
+    if ((st = in_ints(sb, "start", &m)) == NULL) goto done;
+    if (m != n) goto size;
+    if ((ivol = in_ints(ivb, "ivol", &m)) == NULL) goto done;
+    if (m != n) goto size;
+    for (int j = 0; j < 5; j++) {
+        if ((v[j] = in_doubles(vb[j], names[j], &m, &copy[j])) == NULL) goto done;
+        if (m != n) goto size;
+    }
+    for (int i = 0; i < n; i++)
+        if (idx[i] < 0 || idx[i] >= nd || ivol[i] < -1 || ivol[i] >= nv) { PyErr_SetString(PyExc_ValueError, "each: an index is out of range"); goto done; }
+    if ((a = scratch((int) nd, sizeof *a)) == NULL || (V = scratch((int) nv, sizeof *V)) == NULL || (Vp = scratch((int) nv, sizeof *Vp)) == NULL ||
+        (vc = scratch((int) nv, sizeof *vc)) == NULL || (Dp = scratch(n, sizeof *Dp)) == NULL || (o = scratch(n, sizeof *o)) == NULL ||
+        (out = scratch(n, sizeof(double))) == NULL) goto done;
+    for (; na < nd; na++) if (design_in(PyTuple_GetItem(dt, na), &a[na])) goto done;
+    for (; nc < nv; nc++) if (vol_parse(PyTuple_GetItem(vt, nc), &V[nc], &vc[nc], &Vp[nc])) goto done;
+    for (int i = 0; i < n; i++) {
+        Dp[i] = &a[idx[i]].D;
+        dfl_det_defaults(&o[i]);
+        o[i].c0 = v[2][i]; o[i].start = st[i]; o[i].gamma0 = v[3][i]; o[i].gls = v[4][i]; o[i].shortcuts = sc;
+        if (ivol[i] >= 0) o[i].vol = Vp[ivol[i]];
+    }
+    if (kind == 0) WARN_CALL(rc = dfl_det_quantile_each(n, Dp, v[0], v[1], o, out, err, sizeof err), &w);
+    else WARN_CALL(rc = dfl_det_dist_each(kind, n, Dp, v[0], v[1], o, out, err, sizeof err), &w);
+    if (check(rc, err)) goto done;
+    res = Py_BuildValue("(Ns)", out_bytes(out, n, sizeof(double)), w.det);
+    goto done;
+size:
+    PyErr_SetString(PyExc_ValueError, "each: the arguments must have one element for each law");
+done:
+    for (Py_ssize_t j = 0; j < na; j++) design_release(&a[j]);
+    for (Py_ssize_t j = 0; j < nc; j++) PyMem_Free(vc[j]);
+    for (int j = 0; j < 5; j++) PyMem_Free(copy[j]);
+    PyMem_Free(idx); PyMem_Free(ivol); PyMem_Free(st); PyMem_Free(a); PyMem_Free(V); PyMem_Free((void *) Vp); PyMem_Free(vc);
+    PyMem_Free((void *) Dp); PyMem_Free(o); PyMem_Free(out);
+    return res;
+}
 /* det_moments(design, c, pmax, opts) -> (bytearray m, bytearray err, warning): dfl_det_moments */
 static PyObject *py_det_moments(PyObject *self, PyObject *args)
 {
@@ -709,6 +775,13 @@ done:
     return res;
 }
 /* det_empty() -> None: dfl_det_empty_caches */
+static PyObject *py_shortcuts(PyObject *self, PyObject *args)
+{
+    int on = -1;
+    if (!PyArg_ParseTuple(args, "|i:shortcuts", &on)) return NULL;
+    ENGINE_CALL(if (on >= 0) dfl_set_shortcuts(on); on = dfl_shortcuts());
+    return PyLong_FromLong(on);
+}
 static PyObject *py_det_empty(PyObject *self, PyObject *args)
 {
     ENGINE_CALL(dfl_det_empty_caches());
@@ -723,7 +796,7 @@ enum { R_CDF = 1, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PD
 static PyObject *py_route(PyObject *self, PyObject *args)
 {
     PyObject *st, *xb, *res = NULL;
-    int op, engine, method, verified, n = 0, rc = 0, nout;
+    int op, engine, method, verified, n = 0, rc = 0, nout, sc = -1;
     double c, c0, tol, *xc = NULL, *out = NULL;
     spec_arg s;
     char err[ERRLEN] = "";
@@ -731,7 +804,7 @@ static PyObject *py_route(PyObject *self, PyObject *args)
     double rho = 1;
     PyObject *vb = NULL;
     const dfl_vol *vol = NULL;
-    if (!PyArg_ParseTuple(args, "iOOddiiid|dO:route", &op, &st, &xb, &c, &c0, &engine, &method, &verified, &tol, &rho, &vb)) return NULL;
+    if (!PyArg_ParseTuple(args, "iOOddiiid|dOi:route", &op, &st, &xb, &c, &c0, &engine, &method, &verified, &tol, &rho, &vb, &sc)) return NULL;
     if (vol_in(vb, &vol)) return NULL;
     int ext = vol != NULL || rho != 1;
     if (spec_in(st, &s)) return NULL;
@@ -745,12 +818,12 @@ static PyObject *py_route(PyObject *self, PyObject *args)
     if ((out = scratch(nout, sizeof(double))) == NULL) goto done;
     switch (op) {
     case R_CDF: case R_PDF:
-        if (ext) WARN_CALL(rc = dfl_engine_dist_ext(op == R_CDF ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, vol, rho, out, err, sizeof err), &w);
-        else WARN_CALL(rc = dfl_engine_dist(op == R_CDF ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, out, err, sizeof err), &w);
+        if (ext) SHORT_CALL(sc, rc = dfl_engine_dist_ext(op == R_CDF ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, vol, rho, out, err, sizeof err), &w);
+        else SHORT_CALL(sc, rc = dfl_engine_dist(op == R_CDF ? 2 : 1, n, x, &s.S, c, c0, engine, method, verified, out, err, sizeof err), &w);
         break;
     case R_ICDF:
-        if (ext) WARN_CALL(rc = dfl_engine_icdf_ext(n, x, &s.S, c, c0, engine, method, tol, vol, rho, out, err, sizeof err), &w);
-        else WARN_CALL(rc = dfl_engine_icdf(n, x, &s.S, c, c0, engine, method, tol, out, err, sizeof err), &w);
+        if (ext) SHORT_CALL(sc, rc = dfl_engine_icdf_ext(n, x, &s.S, c, c0, engine, method, tol, vol, rho, out, err, sizeof err), &w);
+        else SHORT_CALL(sc, rc = dfl_engine_icdf(n, x, &s.S, c, c0, engine, method, tol, out, err, sizeof err), &w);
         break;
     /* (the old functions: the router's choice of engine and method as before, for the tests of the old engines) */
     case R_CDF_OLD: case R_PDF_OLD:
@@ -963,10 +1036,12 @@ static PyMethodDef METHODS[] = {
     {"design_regmat", py_design_regmat, METH_VARARGS, "design_regmat(design, n) -> the regressor matrix: dfl_design_regmat"},
     {"design_jumps", py_design_jumps, METH_VARARGS, "design_jumps(design) -> the breaks at which the design jumps: dfl_design_jumps"},
     {"det", py_det, METH_VARARGS, "det(op, design, x, c, opts, p0, p1, p2, p3) -> (out, warning): the general engine"},
+    {"each", py_each, METH_VARARGS, "each(kind, designs, idesign, x, c, c0, start, gamma0, gls, vols, ivol[, shortcuts]) -> (out, warning): dfl_det_dist_each, dfl_det_quantile_each"},
     {"det_moments", py_det_moments, METH_VARARGS, "det_moments(design, c, pmax, opts) -> (m, err, warning): dfl_det_moments"},
     {"det_empty", py_det_empty, METH_VARARGS, "det_empty() -> None: dfl_det_empty_caches"},
+    {"shortcuts", py_shortcuts, METH_VARARGS, "shortcuts([on]) -> 1 or 0, the setting for the process: dfl_set_shortcuts, dfl_shortcuts"},
     {"profile", py_profile, METH_VARARGS, "profile(y, design, lags, residuals) -> (breaks, omega): dfl_variance_profile"},
-    {"route", py_route, METH_VARARGS, "route(op, spec, x, c, c0, engine, method, verified, tol[, rho, vol]) -> (out, warning, warning): dfl_engine_* (with rho or vol: dfl_engine_dist_ext, dfl_engine_icdf_ext)"},
+    {"route", py_route, METH_VARARGS, "route(op, spec, x, c, c0, engine, method, verified, tol[, rho, vol[, shortcuts]]) -> (out, warning, warning): dfl_engine_* (with rho or vol: dfl_engine_dist_ext, dfl_engine_icdf_ext)"},
     {"route_lin", py_route_lin, METH_VARARGS, "route_lin(b, a, model, c, cbar, engine) -> (out, warning, warning): dfl_engine_lincdf"},
     {"route_env", py_route_env, METH_VARARGS, "route_env(c, model, alpha, engine) -> (out, warning, warning): dfl_engine_envelope"},
     {"route_x", py_route_x, METH_VARARGS, "route_x(op, spec, x, c, c0, engine, imethod, tol, verified, p0, p1, p2) -> (out, errest, warning, warning): the devices of Bao and Kan through the router"},

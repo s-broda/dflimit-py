@@ -20,7 +20,7 @@ exist in R, MATLAB and Julia).
 - `ltratio_region`: the probability of a region {U <= g(V)}, case DK;
 - `ltratio_lincdf`: the linear form U - aV, cases DK and DG;
 - `power_envelope`: the asymptotic power envelope of Elliott, Rothenberg and Stock (1996);
-- `ltratio_threads`: the number of worker threads.
+- `ltratio_threads`: the number of worker threads; `shortcuts`: whether the t-ratio's distribution takes its shortcuts.
 
 The general engine (any piecewise smooth deterministic terms: polynomial trends, breaks in level and slope, designs
 given by a function or by the regressor matrix of a sample; the inversion on paths around the roots of the determinant
@@ -32,6 +32,8 @@ of the joint moment generating function):
 - `dist_cdf`, `dist_pdf`, `dist_quantile`, `dist_moments`, `coef_pdf`, `coef_quantile`, `coef_cdf_gp`,
   `local_power`, `lin_cdf`, `lin_pdf`, `lin_quantile`, `v_cdf`, `v_pdf`, `adfmax_quantile`, `region_prob`: its
   functions of a design, with the start, the fixed start, a local null value, GLS detrending and ``verified``;
+- `dist_cdf_each`, `dist_quantile_each`: `dist_cdf` and `dist_quantile` for many laws in one call (many variance paths,
+  values of ``c``, designs), one thread a law;
 - the companions `pt_cdf`, `pt_pdf`, `pt_quantile`, `pt_power`, `pt_envelope` (the point-optimal statistic),
   `lm_cdf`, `lm_quantile`, `lm_power` (the LM statistic), `mza_cdf`, `mza_quantile` (MZ_alpha), `msb_cdf`,
   `msb_quantile` (MSB); `empty_caches`.
@@ -54,16 +56,16 @@ from ._adfmax import adfmax_cdf, adfmax_icdf, adfmax_pdf
 from ._coef import coef_cdf, coef_icdf, coef_mom
 from ._design import Design, design_from_matrix, detrend_first, fdesign, ltrend, perron, trend, weight_first
 from ._ext import VolPath, cadf_c0, predictive_c0, variance_profile, volpath
-from ._general import (adfmax_quantile, coef_cdf_gp, coef_pdf, coef_quantile, dist_cdf, dist_moments, dist_pdf,
-                       dist_quantile, empty_caches, hegy_t3_cdf, hegy_t3_pdf, hegy_t3_quantile, lin_cdf, lin_pdf,
-                       lin_quantile, lm_cdf, lm_power, lm_quantile,
+from ._general import (adfmax_quantile, coef_cdf_gp, coef_pdf, coef_quantile, dist_cdf, dist_cdf_each, dist_moments,
+                       dist_pdf, dist_quantile, dist_quantile_each, empty_caches, hegy_t3_cdf, hegy_t3_pdf,
+                       hegy_t3_quantile, lin_cdf, lin_pdf, lin_quantile, lm_cdf, lm_power, lm_quantile,
                        local_power, msb_cdf, msb_quantile, mza_cdf, mza_quantile, pt_cdf, pt_envelope, pt_pdf, pt_power,
                        pt_quantile, region_prob, v_cdf, v_pdf)
 from ._lincdf import ltratio_lincdf, power_envelope
 from ._ltratio import ltratio_cdf, ltratio_icdf, ltratio_mom, ltratio_pdf
 from ._region import ltratio_region
 from ._threads import default_threads as _default_threads
-from ._threads import ltratio_threads
+from ._threads import ltratio_threads, shortcuts
 from ._utils import Result
 
 __version__ = "0.7.0"
@@ -74,10 +76,11 @@ __all__ = [
     "adfmax_cdf", "adfmax_pdf", "adfmax_icdf",
     "ltratio_region",
     "ltratio_lincdf", "power_envelope",
-    "ltratio_threads",
+    "ltratio_threads", "shortcuts",
     "Result",
     "Design", "trend", "perron", "fdesign", "ltrend", "design_from_matrix", "detrend_first", "weight_first",
-    "dist_cdf", "dist_pdf", "dist_quantile", "dist_moments", "coef_pdf", "coef_quantile", "coef_cdf_gp", "local_power",
+    "dist_cdf", "dist_pdf", "dist_quantile", "dist_moments", "dist_cdf_each", "dist_quantile_each",
+    "coef_pdf", "coef_quantile", "coef_cdf_gp", "local_power",
     "lin_cdf", "lin_pdf", "lin_quantile", "v_cdf", "v_pdf", "adfmax_quantile", "region_prob",
     "pt_cdf", "pt_pdf", "pt_quantile", "pt_power", "pt_envelope", "lm_cdf", "lm_quantile", "lm_power",
     "mza_cdf", "mza_quantile", "msb_cdf", "msb_quantile", "empty_caches",

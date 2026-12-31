@@ -94,6 +94,10 @@ def test_reference_values_of_dflimit_jl():
         if np.any(tol < 1e-9):
             worst[kind] = max(worst[kind], float(np.max(d[tol < 1e-9])))
         for k in np.nonzero(~(d <= tol))[0]:
+            # (an error in a quantile is the error in F divided by the density, so in the far tails, where the density is tiny,
+            # rounding in F alone moves q by more than 1e-9: such a quantile passes if |dq| f(q) is within F's tolerance)
+            if kind == "Q" and abs(out[k] - v[k]) * _eval(r, "f", v[k]) <= 1e-10:
+                continue
             bad.append((cid, kind, x[k], d[k]))
     assert not bad, bad[:10]
     assert worst["F"] < 1e-10

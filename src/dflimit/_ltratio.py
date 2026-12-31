@@ -9,9 +9,9 @@ import numpy as np
 from . import _engine
 from ._route import (AUTO, CLASSICAL, DESIGN_DOC, ENGINE_DOC, F_ICDF, brittle, classical_ok, engine_of, removed_args,
                      route, route_tuple, route_x, spec_of, warn_lines)
-from ._ext import ext_active, ext_args
+from ._ext import SHORT_DOC, ext_active, ext_args
 from ._utils import (Result, cint, dfl_case, dfl_flag, dfl_imethod, dfl_method, dfl_num, dfl_posint, dfl_real, dfl_shape,
-                     dfl_tol, f64, fill_doc, warn)
+                     dfl_short, dfl_tol, f64, fill_doc, warn)
 
 # the operations of _engine.route (py_route in _engine.c)
 R_CDF, R_PDF, R_ICDF, R_MOM, R_COEF, R_COEF_ICDF, R_ADF_CDF, R_ADF_PDF, R_CDF_OLD, R_PDF_OLD, R_ICDF_OLD = range(1, 12)
@@ -121,7 +121,9 @@ a bracket of doubling steps from -1.5 and Newton's method safeguarded by bisecti
 method for every case, design, ``c`` and ``c0``: the keywords ``method`` and ``engine`` of versions up to 0.5.0 were
 removed and raise a ``ValueError`` (except with a normal component, ``rho != 1``, which the old engines compute as
 before, with them). The laws built are kept in a cache of eight (`empty_caches` empties it), and a vector of 16 points
-or more is spread over the engine's threads (`ltratio_threads`).
+or more is spread over the engine's threads (`ltratio_threads`). By default two shortcuts take the method's place and
+reproduce it: fixed coefficients for the three laws without a parameter, and polynomials fitted to the method's values in a
+call with many arguments of one law; ``shortcuts=False`` turns them off (`dflimit.shortcuts`).
 
 ``c`` must be at most 12 (every ``c`` of a volatility path): beyond, the transform is no longer resolved in double
 precision, and a ``ValueError`` says so. ``c`` must be at least -550; with a stationary start ``c <= -1e-4``; with a
@@ -194,8 +196,9 @@ REFERENCES_DOC = """\
 
 
 @fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
-          design=DESIGN_DOC, ext=PAR_EXT_DOC)
-def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
+          design=DESIGN_DOC, ext=PAR_EXT_DOC, short=SHORT_DOC)
+def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, shortcuts=None,
+                **kw):
     """Distribution function of the limit of the Dickey-Fuller t-ratio.
 
     The limit, as the sample size grows, of the distribution function of the least squares t-ratio of the
@@ -213,6 +216,7 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     {params}
     {design}
     {ext}
+    {short}
 
     Returns
     -------
@@ -258,12 +262,13 @@ def ltratio_cdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     >>> ltratio_cdf(-4.5, perron("C", 0.3))  # Perron's model C with a break at 0.3
     0.014908314...
     """
-    return _par_dist(2, "ltratio_cdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, kw)
+    return _par_dist(2, "ltratio_cdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, shortcuts, kw)
 
 
 @fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
-          design=DESIGN_DOC, ext=PAR_EXT_DOC)
-def ltratio_pdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
+          design=DESIGN_DOC, ext=PAR_EXT_DOC, short=SHORT_DOC)
+def ltratio_pdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None, vol=None, rho=1, shortcuts=None,
+                **kw):
     """Density of the limit of the Dickey-Fuller t-ratio.
 
     The density of the limit tau = (U - c0 V)/sqrt(V) of `ltratio_cdf`, under phi = 1 + c/n, phi0 = 1 + c0/n.
@@ -275,6 +280,7 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     {params}
     {design}
     {ext}
+    {short}
 
     Returns
     -------
@@ -313,27 +319,29 @@ def ltratio_pdf(x, cas, c=0, c0=0, g0=0, verified=False, *, start=None, gls=None
     >>> ltratio_pdf(-3.5, trend(2), -5)      # a quadratic trend
     0.326334...
     """
-    return _par_dist(1, "ltratio_pdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, kw)
+    return _par_dist(1, "ltratio_pdf", x, cas, c, c0, g0, verified, start, gls, vol, rho, shortcuts, kw)
 
 
-def _par_dist(kind, fn, x, cas, c, c0, g0, verified, start, gls, vol, rho, kw):
+def _par_dist(kind, fn, x, cas, c, c0, g0, verified, start, gls, vol, rho, shortcuts, kw):
     """The formula along parabolas through the router (dfl_engine_dist_ext with engine and method 0); with rho != 1 the
     old engines with the method and engine of kw."""
     method, engine = removed_args(fn, rho, kw)
+    sc = dfl_short(shortcuts)
     if float(rho) != 1:
         return _dist_old(kind, x, cas, c, c0, g0, method, verified, engine, start, gls, vol, rho)
     S = spec_of(cas, g0, start, gls)
     cx, rx, vb = ext_args(vol, 1.0, c, fn)
     a = dfl_real(x, "x")
     out, wd, wc = route(R_CDF if kind == 2 else R_PDF, S, a.tobytes(), cx, dfl_num(c0, "c0"), AUTO, 0,
-                                dfl_flag(verified, "verified"), 0.0, 1.0, vb)
+                                dfl_flag(verified, "verified"), 0.0, 1.0, vb, sc)
     warn_lines(wc, wd)
     return dfl_shape(f64(out), a)
 
 
 @fill_doc(params=PAR_PARAMS_DOC, errors=ERRORS_DOC, cases=CASES_DOC, method=PAR_METHOD_DOC, references=REFERENCES_DOC,
-          design=DESIGN_DOC, ext=PAR_EXT_DOC)
-def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, *, start=None, gls=None, vol=None, rho=1, **kw):
+          design=DESIGN_DOC, ext=PAR_EXT_DOC, short=SHORT_DOC)
+def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, *, start=None, gls=None, vol=None, rho=1,
+                 shortcuts=None, **kw):
     """Quantiles of the limit of the Dickey-Fuller t-ratio.
 
     The p-quantiles of the limit of `ltratio_cdf`, by the formula along parabolas: a bracket by doubling steps from
@@ -352,6 +360,7 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, 
         distribution function ``F`` at ``q``, each of the shape of ``p``.
     {design}
     {ext}
+    {short}
 
     Returns
     -------
@@ -393,6 +402,7 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, 
     -4.750569...
     """
     method, engine = removed_args("ltratio_icdf", rho, kw)
+    sc = dfl_short(shortcuts)
     if float(rho) != 1:
         return _ltratio_icdf_old(p, cas, c, c0, g0, method, 1e-10 if tol is None else tol, info, verified, engine=engine, start=start,
                                  gls=gls, vol=vol, rho=rho)
@@ -410,13 +420,13 @@ def ltratio_icdf(p, cas, c=0, c0=0, g0=0, tol=None, info=False, verified=False, 
         opts = (c0, S.start, S.g0, S.gls, 1, 0, 0) + ((1.0, vb) if vb is not None else ())
         q = _call(DET_Q, S.design, a.ravel(), cx, opts, math.nan, tl).copy()
     else:
-        q, wd, wc = route(R_ICDF, S, a.tobytes(), cx, c0, AUTO, 0, 0, tl, 1.0, vb)
+        q, wd, wc = route(R_ICDF, S, a.tobytes(), cx, c0, AUTO, 0, 0, tl, 1.0, vb, sc)
         warn_lines(wc, wd)
         q = f64(q)
     q = dfl_shape(q, a)
     if not info:
         return q
-    return Result(q=q, F=ltratio_cdf(q, cas, c, c0, g0, start=start, gls=gls, vol=vol))
+    return Result(q=q, F=ltratio_cdf(q, cas, c, c0, g0, start=start, gls=gls, vol=vol, shortcuts=shortcuts))
 
 
 def _ltratio_cdf_old(x, cas, c=0, c0=0, g0=0, method="auto", verified=False, *, engine="auto", start=None, gls=None, vol=None, rho=1):

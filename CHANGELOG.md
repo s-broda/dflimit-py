@@ -2,8 +2,43 @@
 
 ## 0.7.0
 
-The C engine is that of dflimit-matlab at 1505ceb. Every call written for 0.6.0 returns what it returned; the calls
+The C engine is that of dflimit-matlab at 9508976. Every call written for 0.6.0 returns what it returned; the calls
 listed here as new were refused before.
+
+### Two shortcuts, with one switch (31 December 2026)
+
+- On by default. The three laws without a parameter (no deterministic terms, an intercept, a linear trend; c = c0 = 0, a
+  zero start, a constant variance) come from fixed coefficients computed in extended precision, the distribution function
+  within 1e-15. For any other law the distribution function and the density come from polynomials fitted to the method's
+  own values in a call with 100 arguments or more on a stretch of two units (within 2e-12 and 2e-11 of the method), and 40
+  quantiles or more of one law from Newton's method on them, with a last step on the method's distribution function. Which
+  of them a call uses depends on its arguments alone.
+- The keyword `shortcuts` (True, False, or None, the setting) of `dist_cdf`, `dist_pdf`, `dist_quantile`,
+  `dist_cdf_each`, `dist_quantile_each`, `ltratio_cdf`, `ltratio_pdf` and `ltratio_icdf` for one call, and
+  `shortcuts(on=None)`, which sets it for all later calls and returns it. Without the shortcuts every value comes from the
+  method, as before.
+- A long vector of arguments therefore equals the scalar calls only to these differences, no longer bit for bit;
+  with `shortcuts=False` it does.
+
+### Many laws in one call (30 December 2026)
+
+- `dist_cdf_each(D, x, c=0, *, c0, start, gamma0, gls, vol)` and `dist_quantile_each(D, p, c=0, ...)`, as in DFLimit.jl:
+  `dist_cdf` and `dist_quantile` for many laws in one call. Each argument (but `start`) is one value for all laws or a
+  sequence with an element a law: the p-values of many series, each with its own variance path
+  (`dist_cdf_each(D, tau, 0, vol=paths)`), the power curve of a test (`dist_cdf_each(D, cv, cs)`), a critical value for
+  each path. The laws are spread over the worker threads, one thread a law, and equal laws are computed once. The values
+  are those of the calls one law at a time. An element of `x` may be a vector of points, and an element of `c` a
+  sequence with one value per regime. `verified` and `rho` are not taken.
+
+### The first value of a new law (30 December 2026)
+
+- The C engine is that of dflimit-matlab at 9508976. The set-up of a law, which the first value of the t-ratio's
+  distribution at a new design, c, start or variance path needs, takes much less time, above all for a path with many
+  regimes: the regimes are merged in blocks beforehand (the new file `dfl_det_tree.c`), and the tabulated function is
+  computed at sixteen arguments at a time (`dfl_par_batch.c`). The values change by rounding only: in the package's
+  reference values the distribution function stays within 1e-10. Far in the tails, where the density is tiny, a quantile
+  can move by more than 1e-9 (by up to 1.5e-8 at the 0.0001 and 0.999999 points of the reference file); the test asks
+  there for an error of at most 1e-10 in the distribution function.
 
 ### GLS detrending with a stationary start (27 December 2026)
 

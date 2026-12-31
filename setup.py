@@ -26,13 +26,17 @@ ENGINE_C = ["dfl_special.c", "dfl_mgf.c", "dfl_single.c", "dfl_batch.c", "dfl_ge
             "dfl_det_paper2.c", "dfl_det_route.c", "dfl_det_line.c", "dfl_det_tables.c", "dfl_det_ext.c",
             # the transform under regimes by two sweeps and the variance profile of a series
             "dfl_det_step.c",
+            # the same transform by merged blocks of regimes, several arguments at a time
+            "dfl_det_tree.c",
             # the devices of Bao and Kan (dfl_kan.c includes dfl_kan_jet.h and dfl_kan_logcf.h)
             "dfl_kan.c", "dfl_det_kan.c",
-            # the t-ratio's distribution by the formula along parabolas
-            "dfl_par.c", "dfl_par_api.c"]
+            # the t-ratio's distribution by the formula along parabolas (dfl_par_batch.c: the parabolic transform at sixteen
+            # arguments at a time)
+            "dfl_par.c", "dfl_par_batch.c", "dfl_par_api.c", "dfl_par_short.c"]
 ENGINE_CXX = ["Faddeeva.cc", "faddeeva_shim.cpp"]
 ENGINE_H = ["dflimit.h", "dfl_lock.h", "dfl_vmath.h", "dfl_det_int.h", "dfl_kan_int.h", "dfl_kan_jet.h",
-            "dfl_kan_logcf.h", "dfl_par_int.h", "Faddeeva.h"]
+            "dfl_kan_logcf.h", "dfl_det_tree.h", "dfl_par_int.h", "dfl_par_batch.h", "dfl_par_coefs.h",
+            "Faddeeva.h"]
 MACROS = [("DFL_QUIET", None)]
 
 LIMITED_API = not sysconfig.get_config_var("Py_GIL_DISABLED")

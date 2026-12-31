@@ -213,7 +213,23 @@ bool dfl_bound_hit(void);                           /* a bound was met on the ca
 /* the bound met on the calling thread since dfl_bound_clear into the shared record *f (the first one is kept, under a lock):
  * 1, or 0 if none; the bodies of the parallel loops of the outer integrals call it after their inner integrals */
 int dfl_bound_note(dfl_bound_t *f);
-static inline int dfl_bound_failed(const dfl_bound_t *f) { return *(const volatile int *) &f->bound; }
+/* a flag that one thread raises and others read: what was written before dfl_raise is seen by a thread that sees the flag.  By
+ * the compiler, not the system (gcc under MinGW and clang on Windows have the builtins): with Microsoft's compiler a volatile
+ * access has this property on x86 and x64, and on ARM the interlocked functions are taken */
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#if defined(_M_ARM64) || defined(_M_ARM)
+static inline int dfl_flag(const volatile int *p) { return (int) _InterlockedOr((volatile long *) p, 0); }
+static inline void dfl_raise(volatile int *p, int v) { _InterlockedExchange((volatile long *) p, v); }
+#else
+static inline int dfl_flag(const volatile int *p) { return *p; }
+static inline void dfl_raise(volatile int *p, int v) { *p = v; }
+#endif
+#else
+static inline int dfl_flag(const volatile int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static inline void dfl_raise(volatile int *p, int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+#endif
+static inline int dfl_bound_failed(const dfl_bound_t *f) { return dfl_flag(&f->bound); }
 void dfl_sphbessel(double *j, int N, double x);     /* j_n(x), n = 0..N-1 */
 
 /* ---- the moment generating function (dfl_mgf.c) ---- */
@@ -238,6 +254,7 @@ void dfl_tparts(int model, double c, int nt, const cdouble *t, bool stat, cdoubl
 /* ---- threads (dfl_threads.c) ---- */
 int dfl_nworkers(void);
 void dfl_set_nworkers(int n);
+void dfl_parlaws(int n, void (*body)(int j, void *ctx), void *ctx);  /* the same for a few large pieces: one at a time, and in the body dfl_nworkers() is 1 */
 void dfl_parfor(int n, void (*body)(int j, void *ctx), void *ctx);   /* body(j, ctx) for j = 0..n-1 on the workers */
 
 /* ---- the single integral (dfl_single.c) ---- */
@@ -539,7 +556,24 @@ typedef struct {
     const dfl_vol *vol;  /* volatility and persistence regimes (NULL: none, the default) */
     double rho;          /* a normal component: the limit rho tau_c0 + sqrt(1 - rho^2) Z, Z standard normal and independent, rho in
                           * [-1, 1] (1: the t-ratio itself, the default; 0: the standard normal law) */
+    int shortcuts;       /* the shortcuts of the t-ratio's functions in this call: 1 on, 0 off, -1 (the default) as dfl_set_shortcuts
+                          * and dfl_shortcuts_thread say (dfl_set_shortcuts) */
 } dfl_det_opts;
+/* The shortcuts, on by default.  Off, every value of the t-ratio's functions comes from the method: the table of the parabolic
+ * transform and one integral a value.  On, two things take its place, and reproduce its values to about 1e-12 or better:
+ *   - the three laws without a parameter (no deterministic terms, an intercept, a linear trend; c = c0 = 0, a zero start, a
+ *     constant variance): fixed coefficients, computed in extended precision; no table is built;
+ *   - any other law, in a call with 100 arguments or more on a stretch of two units of q: F and the density from polynomials
+ *     fitted to the method's own values; and 40 quantiles or more by Newton's method on them, the last step with the method's F.
+ * Which of them a call uses depends on its arguments alone, not on the calls before.  verified = 1, a quantile with x0 or tol
+ * other than the default, and a fixed start far out use the method.  dfl_set_shortcuts sets them for every thread,
+ * dfl_shortcuts_thread for the calling thread (1 on, 0 off, -1 as dfl_set_shortcuts says), the field shortcuts of dfl_det_opts
+ * for one call; dfl_shortcuts returns what holds for the calling thread.  The functions without dfl_det_opts (dfl_engine_dist,
+ * dfl_engine_icdf and their forms with the extensions) have no field for it: a wrapper with an option for one call sets
+ * dfl_shortcuts_thread before it and -1 after it. */
+void dfl_set_shortcuts(int on);
+void dfl_shortcuts_thread(int on);
+int dfl_shortcuts(void);
 /* The rules of one evaluation of the t-ratio's inversion on paths (dfl_det_dist, dfl_det_quantile, and the paths that the
  * line integral leaves to them; PATH_RULES and path_region of DFDet.jl, November 2026): (hfac, n, ntail, and n, ntail with a
  * fixed start), hfac the factor of the step of the outer hyperbola, n the nodes per panel of the U-shapes and ntail those of
@@ -637,8 +671,10 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *   - GLS detrending with a fixed start and a trend function that does not vanish at the origin (the start is then in the
  *     denominator) takes |c gamma0| (int delta_0^2)^{1/2} up to 200, and up to 50 with c0 != 0, delta_0 the function of the
  *     span that is one at the origin (1 with an intercept; with regimes the largest |c| and gamma0/omega_1); an error beyond.
- *   - The laws built are kept in a cache of eight (dfl_det_empty_caches empties it), behind a lock that an evaluation
- *     holds; a vector of PAR_NTHR = 16 points or more is spread over the threads (dfl_nworkers).
+ *   - The laws built are kept in a cache of eight (dfl_det_empty_caches empties it), behind a lock that an evaluation of a
+ *     law in the cache holds; a new law is built and first evaluated without it, so that a caller's own threads that ask for
+ *     different new laws run side by side.  A vector of PAR_NTHR = 16 points or more is spread over the threads
+ *     (dfl_nworkers); for many laws in one call see dfl_det_dist_each.
  *   - o->rho != 1 (a normal component) goes through dfl_det_dist_old and dfl_det_quantile_old with every option, whose
  *     method DFL_DET_AUTO takes the same formula with the shift of the argument (since December 6, 2026): the value at x/rho
  *     with the parabolic transform on the line Im om = (1 - rho^2)/(2 rho^2), the Poisson average of the law's real-axis
@@ -666,8 +702,18 @@ int dfl_det_dist_both(const dfl_design *D, int n, const double *x, double c, con
 /* the p-quantiles (dist_quantile) by the formula along parabolas (above); verified = 1 checks F(q) = p by the old engines
  * (NaN where they differ by more than vtol, with a warning) */
 int dfl_det_quantile(const dfl_design *D, int n, const double *p, double c, double x0, double tol, const dfl_det_opts *o, double *q, char *err, size_t errlen);
+/* many laws in one call, spread over the threads (dfl_nworkers), one thread a law (dist_cdf_each, dist_quantile_each of
+ * DFLimit.jl): element i of n is the value at x[i] (kind 2 the distribution function, 1 the density), or the p[i]-quantile, of
+ * the law of the design *D[i] under c[i] with the options o[i], which supply c0, start, gamma0, gls and vol (o NULL: the
+ * defaults for all; rho must be 1 and verified 0).  The same design or variance path may be pointed to by many elements;
+ * elements of the same law share its tables, which are computed once (several arguments of one law: an element each).  The
+ * values are those of dfl_det_dist and dfl_det_quantile (x0 and tol the defaults) bit for bit.  Up to eight different laws stay
+ * in the cache, more do not enter it.  An error names the first law that has one; the warnings (dfl_det_warning) are those
+ * of all laws */
+int dfl_det_dist_each(int kind, int n, const dfl_design *const *D, const double *x, const double *c, const dfl_det_opts *o, double *out, char *err, size_t errlen);
+int dfl_det_quantile_each(int n, const dfl_design *const *D, const double *p, const double *c, const dfl_det_opts *o, double *q, char *err, size_t errlen);
 /* the guard's count: the values that the cached law of (D, c, o: c0, the start, gamma0, gls, vol) has handed to the old
- * engines so far (Q.neng of DFPar.jl), or -1 where that law is not in the cache; a caller takes the difference around a
+ * engines so far (Q.neng of DFPar.jl), or -1 where that law is not in the cache (as a law whose values come from fixed coefficients, dfl_set_shortcuts); a caller takes the difference around a
  * call of dfl_det_dist or dfl_det_quantile (the law of a call is the last one used, never dropped by its own call) */
 int dfl_det_par_handed(const dfl_design *D, double c, const dfl_det_opts *o);
 /* the old function: Newton's method from x0 (NaN: -2) to tol (1e-9), the safeguarded search where it does not converge */

@@ -13,6 +13,12 @@ import numpy as np
 from . import _engine
 from ._utils import dfl_num, engine_call, f64
 
+SHORT_DOC = """\
+shortcuts : {None, True, False}, optional
+    Whether this call may take the shortcuts of the t-ratio's distribution, `dflimit.shortcuts` (the three laws without a
+    parameter from fixed coefficients, and for many arguments of one law polynomials fitted to the method's values);
+    False: every value by the method; ``None``: as `dflimit.shortcuts` has set it, True unless changed."""
+
 VOL_DOC = """\
 vol : VolPath, optional
     Volatility and persistence regimes (`volpath`): the limit of the process dJ = c(r) J dr + omega(r) dW with the
@@ -69,10 +75,8 @@ class VolPath:
     def _vec(self, c=None):
         """The doubles of the engine: nreg, the break dates, the standard deviations (as given) and the c of the
         regimes (left out: the c of the call)."""
-        v = [float(self.nregimes)] + list(self.breaks) + list(self.omega)
-        if c is not None:
-            v += list(c)
-        return np.asarray(v, dtype=np.float64).tobytes()
+        v = [[self.nregimes], self.breaks, self.omega] + ([] if c is None else [c])
+        return np.concatenate([np.asarray(a, dtype=np.float64) for a in v]).tobytes()
 
 
 def volpath(breaks=(), omega=None):

@@ -29,12 +29,29 @@ void par_law_free(par_law *Q);
  * PAR_NTHR points (after the tables are filled serially); 0, or 1 with an error of the guard's engines */
 int par_values(par_law *Q, int kind, int n, const double *q, double *out, char *err, size_t errlen);
 /* the p-quantile (pquantile): a bracket by doubling steps from x0, Newton's method safeguarded by bisection */
+void par_values_own(par_law *Q, int kind, int n, const double *q, double *out, char *ok);   /* the formula's own values; ok: the guard takes them, by the parts of the table each reads */
 int par_quantile1(par_law *Q, double p, double x0, double tol, double *x, char *err, size_t errlen);
+/* the shortcuts (dfl_par_short.c): whether a call with these options takes them; the model (1, 2, 3) of a law without a
+ * parameter, or 0, and its values (kind 2 F, 1 the density, 0 the quantiles) at n points; the values and the quantiles of any
+ * other law, by the fit where the call has enough arguments for it */
+int par_short(const dfl_det_opts *o);
+int par_classic(const dfl_design *D, double c, const par_args_t *a);
+void par_classic_values(int model, int kind, int n, const double *x, double *out);
+int par_values_short(par_law *Q, int kind, int n, const double *q, double *out, char *err, size_t errlen);
+int par_quantiles_short(par_law *Q, int n, const double *p, double x0, double tol, double *q, char *err, size_t errlen);
+typedef struct par_fit par_fit;
+par_fit **par_law_fit(par_law *Q, int which);        /* the law's fits: 0 of F, 1 of the density */
+void par_fit_free(par_fit *A);
+int par_law_farst(const par_law *Q);
+double par_law_c0(const par_law *Q);
+int par_classical_model(const dfl_design *D, int start, double gls);
 /* the number of values handed to the old engines by the guard (Q.neng) */
 int par_law_neng(const par_law *Q);
 /* (checks) Psi and dPsi/dL at om = sg e^L directly (psid; on the turning side S and A); the grid's size; the table's
  * unresolved tail */
 void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
+/* (checks) the same at n arguments by the batches of sixteen (psivals); 1 where the law or the side has none */
+int par_psibatch(par_law *Q, int n, const double *L, int sg, cdouble *v, cdouble *d);
 /* (checks) the break L_b of the side sg's table (turnbreak; the table made if need be): INFINITY on the monotone side */
 double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
@@ -52,6 +69,15 @@ void par_guardwhy(const par_law *Q, char *buf, size_t len);
  * default); chkmax, phimax the guard's thresholds of the nodes' checks (CHKMAX, PHIMAX; NaN: the defaults 1e-9 and 1e-8, or
  * those of -DPAR_CHKMAX, -DPAR_PHIMAX) */
 void par_test_set(int ncirc, double chkmax, double phimax);
+/* (checks; not thread-safe, call between evaluations and empty the caches after it) the parts of the fast route: the transforms
+ * at the grid's nodes by merged blocks, the table's values sixteen at a time, the values from the finished table in one loop;
+ * all by default (-1), 0 the engine as it was before December 2026 */
+#define PAR_FAST_BLOCKS 1
+#define PAR_FAST_BATCH 2
+#define PAR_FAST_VALUE 4
+#define PAR_FAST_ALL 7
+void par_fast_set(int parts);
+int par_fast_get(void);
 #define PAR_NTHR 16
 /* the references to a cached law (the cache's, and one for each shifted law built on it): released at the last */
 void par_law_retain(par_law *Q);

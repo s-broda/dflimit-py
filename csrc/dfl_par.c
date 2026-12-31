@@ -13,6 +13,15 @@
  * (pcdf, ppdf, pquantile).  The names follow the Julia source; panel numbers in the comments and loops are Julia's (from 1).
  * The user-level functions are in dfl_par_api.c. */
 #include "dfl_par_int.h"
+#include "dfl_det_tree.h"
+#include "dfl_par_batch.h"
+
+/* the parts of the fast route in use (par_fast_set; all by default, 0: the engine of before December 2026, a check): the
+ * transforms at the grid's nodes by merged blocks (dfl_det_tree.c), the table's values by batches (dfl_par_batch.c), and
+ * the values from the finished table by yfast */
+static int FAST = PAR_FAST_ALL;
+void par_fast_set(int parts) { FAST = parts < 0 ? PAR_FAST_ALL : parts; }
+int par_fast_get(void) { return FAST; }
 
 /* ------------------------------------------------------------------ constants of the rules ------------------------ */
 #define NG 16
@@ -83,6 +92,7 @@
 #ifndef PAR_PHIMAX
 #define PAR_PHIMAX 1e-8
 #endif
+#define PAR_FAR 100.0                 /* (par_law_build: above this |c gamma0| a fixed start takes the route before the fast one) */
 static double CHKMAX = PAR_CHKMAX, PHIMAX = PAR_PHIMAX;
 static int NCIRC = 1;                /* (nodedata; 0: the start's numerator from the one circle, as before 19 December 2026) */
 void par_test_set(int ncirc, double chkmax, double phimax)
@@ -154,6 +164,9 @@ typedef struct {
     int np; int *yend;                       /* panels: the nodes of panel p end before yend[p] */
     int neul; double eps;
     int ne; double *edges;                   /* np + 1 */
+    /* for yfast (NULL: not made): the kernel times the weights, Euler's among them; the moments sum_{i < m} k_i y_i^j, j < NASY
+     * (m from 0 to n, NASY a row), and those of log y_i^2 */
+    double *kr, *ki, *mr, *mi, *lr, *li;
 } par_yn;
 typedef struct { int n; double *x, *w; } grule;
 static grule GR[64];                         /* Gauss rules by size (made at the first use, behind INITLOCK) */
@@ -186,6 +199,23 @@ static par_yn *yn_make(int ne, double *ye, const int *npts, int neul)
     Y->neul = neul; Y->eps = ye[0]; Y->ne = ne; Y->edges = ye;
     return Y;
 }
+static void yn_moments(par_yn *Y)
+{
+    int n = Y->n, np = Y->np, neul = Y->neul, first = np - neul; double b[64], e = 1;
+    if (neul > 62) return;
+    b[0] = pow(2.0, -neul); for (int j = 1; j <= neul; j++) b[j] = b[j - 1] * (neul - j + 1) / j;
+    Y->kr = malloc(n * sizeof(double)); Y->ki = malloc(n * sizeof(double)); Y->lr = calloc(n + 1, sizeof(double)); Y->li = calloc(n + 1, sizeof(double));
+    Y->mr = calloc((size_t) NASY * (n + 1), sizeof(double)); Y->mi = calloc((size_t) NASY * (n + 1), sizeof(double));
+    for (int p = 1, m = 0; p <= np; p++) {
+        if (p > first) { e = 0; for (int j = neul; j >= p - first; j--) e += b[j]; }
+        for (; m < Y->yend[p - 1]; m++) {
+            double kr = Y->kr[m] = e * Y->yw[m] * Y->yc[m], ki = Y->ki[m] = e * Y->yw[m] * Y->ys[m], y = exp(Y->ylog[m] / 2), yp = 1;
+            double *a = Y->mr + (size_t) NASY * m, *c = Y->mi + (size_t) NASY * m;
+            for (int j = 0; j < NASY; j++) { a[NASY + j] = a[j] + kr * yp; c[NASY + j] = c[j] + ki * yp; yp *= y; }
+            Y->lr[m + 1] = Y->lr[m] + kr * Y->ylog[m]; Y->li[m + 1] = Y->li[m] + ki * Y->ylog[m];
+        }
+    }
+}
 static par_yn *ynodes(int nhalf, int ngy, int neul, int kmin, int ngf, int ngs, int kfine, int osub, int nfh, int ngyf)
 {
     dbuf ye = {0};
@@ -201,6 +231,7 @@ static par_yn *ynodes(int nhalf, int ngy, int neul, int kmin, int ngf, int ngs, 
                   b <= sqrt((nfh + 1) * M_PI) * 1.0000001 ? ngyf : ngy;
     }
     par_yn *Y = yn_make(ye.n, ye.v, npts, neul);
+    yn_moments(Y);
     free(npts);
     return Y;
 }
@@ -209,7 +240,8 @@ static dfl_lock_t YCHLOCK = DFL_LOCK_INIT;
 static void yn_free(par_yn *Y)
 {
     if (!Y) return;
-    free(Y->ylog); free(Y->yc); free(Y->ys); free(Y->yw); free(Y->yend); free(Y->edges); free(Y);
+    free(Y->ylog); free(Y->yc); free(Y->ys); free(Y->yw); free(Y->yend); free(Y->edges);
+    free(Y->kr); free(Y->ki); free(Y->mr); free(Y->mi); free(Y->lr); free(Y->li); free(Y);
 }
 /* the rule YNS[k] with nh half periods (ybase; made at the first use, kept): (osub, nfh, ngyf) of YNS (YBPAR) */
 static const int YB_OSUB[4] = {1, 2, 3, 4}, YB_NFH[4] = {0, 2, 6, 10}, YB_NGYF[4] = {10, 16, 24, 40};
@@ -301,6 +333,8 @@ static void gausslaguerre(int n, double *x, double *w)
 /* ---- the Chebyshev data of the table (ccdata, umat) ---- */
 static double CCX[33], CC9[9 * 9], CC17[17 * 17], CC33[33 * 33];   /* the points of 33 (second kind, increasing); value -> coefficient, row-major */
 static double *UM9, *UM17, *UM33;                                    /* mt x n, row-major */
+/* for the batched fill (buildbatch): the points of 65, and for 9, 17, 33 and 65 points the matrices by columns */
+static double CCX65[65], *CCB[4], *UMB[4];
 static void ccdata(int n, double *M)
 {
     for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) {
@@ -336,6 +370,15 @@ static void par_init(void)
         for (int k = 0; k < 33; k++) CCX[k] = -cos(M_PI * k / 32);
         ccdata(9, CC9); ccdata(17, CC17); ccdata(33, CC33);
         UM9 = umat(9, MTF * 8 + 1); UM17 = umat(17, MTF * 16 + 1); UM33 = umat(33, MTF * 32 + 1);
+        for (int k = 0; k < 65; k++) CCX65[k] = -cos(M_PI * k / 64);
+        for (int q = 0; q < 4; q++) {
+            int n = (8 << q) + 1, mt = MTF * (n - 1) + 1; double *M = malloc((size_t) n * n * sizeof(double)), *U = umat(n, mt);
+            CCB[q] = malloc((size_t) n * n * sizeof(double)); UMB[q] = malloc((size_t) mt * n * sizeof(double)); ccdata(n, M);
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) CCB[q][i + j * n] = M[i * n + j];
+            for (int i = 0; i < mt; i++) for (int j = 0; j < n; j++) UMB[q][i + (size_t) j * mt] = U[(size_t) i * n + j];
+            free(M); free(U);
+        }
+        par_batch_init(GX, GW, &PLR[0][0], &PLI[0][0]);
         YNS[0] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 1, 0, 10);
         YNS[1] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 2, 2, 16);
         YNS[2] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 3, 6, 24);
@@ -391,6 +434,8 @@ static void filonK(cdouble *K, double *j, double a)
 }
 
 /* ------------------------------------------------------------------ the law (PQ2) ---------------------------------- */
+typedef struct par_bdata par_bdata;
+static void bdata_free(par_bdata *B);
 typedef struct {
     int sg, turn;
     int built[NB];
@@ -398,10 +443,12 @@ typedef struct {
     dbuf lo, w, sc; ibuf off, mt;     /* (sc: (mt - 1)/w, the scale of a leaf's uniform table) */
     cvec V, Dv, VA, DA, VB;           /* the uniform tables, leaf after leaf (V, Dv: Psi, dPsi/dL, or S, S'; VA, DA, VB: A, A', B) */
     long nev; double unres;
+    double ub[NB];                    /* unres of each base interval by itself (unres is the largest of those built so far) */
     double ltop;                      /* above, the asymptote fitted on [ltop - 3, ltop] (LTOP: the one-term form) */
     cdouble asy[NASY]; int nasy;
     double lb;                        /* the break (turnbreak): A = 0 at and above, S and A jump there (INFINITY: none) */
     struct yrent *yr; int nyr, capyr; /* the rules in y for S of the turning side (srule2), by bucket of kappa and length */
+    par_bdata *bd;                    /* the grid's data for the batches (bdata), made with the first of them */
 } par_tab;
 struct yrent { int j, nh, own; const par_yn *Y; };
 struct par_law {
@@ -416,6 +463,7 @@ struct par_law {
     int *fslot;                       /* panel p (Julia's number, at p - 1): its first-panel rule's slot (from 1), 0 none */
     int nf; double *fz; cdouble *fE, *fC, *fN;
     int neng;
+    int track; double seen, gapseen;  /* (par_values_own) with track: the largest ub of the base intervals that ensure is asked for; that of gapfit */
     int refs;                         /* the holders of a cached law: the cache, the shifted laws built on it (par_law_retain) */
     cdouble *mu0;
     double cmin;
@@ -428,7 +476,13 @@ struct par_law {
     int model;                        /* the classical case (1 DK/SK, 2 DU/SU, 3 DT/ST, 4 DG) or 0 */
     /* the transform */
     det_prep *P; det_model Mo; int hasMo; det_vmodel *VM; double cc;
+    int farst;                        /* (a fixed start far out, |c gamma0| > PAR_FAR: the route before the blocks and the batches) */
+    int one;                          /* (VM is the model of one regime for the merged blocks: no path of regimes) */
+    det_tree *tree; det_twork *tw;    /* the merged blocks and their work space, while the grid is filled */
+    par_fit *fits[2];                 /* the fits of F and of the density in q (dfl_par_short.c) */
 };
+par_fit **par_law_fit(par_law *Q, int which) { return &Q->fits[which]; }
+int par_law_farst(const par_law *Q) { return Q->farst; }
 /* the engine's model of the law (with regimes the inner one), and whether its start is a fixed one */
 static const det_model *law_mo(const par_law *Q) { return Q->VM ? &Q->VM->mr->Mo : &Q->Mo; }
 static int law_fixed(const par_law *Q) { return Q->VM ? Q->VM->start == 1 : Q->hasMo && Q->Mo.start == 1; }
@@ -585,16 +639,31 @@ typedef struct { par_law *Q; int m; const int *js; const double *zs; cdouble *lD
 static void dir_body(int ch, void *v)
 {
     dir_ctx *d = v; par_law *Q = d->Q; ptw *w = malloc(sizeof *w);
-    if (ptw_init(w, Q)) { d->fail = 1; free(w); return; }
+    if (ptw_init(w, Q)) { dfl_raise(&d->fail, 1); free(w); return; }
     for (int i = ch; i < d->m; i += d->nch) {
         int j = d->js ? d->js[i] : i;
-        if (nodedata(w, d->zs[j] * d->zs[j], &d->lD[j], d->Cz + (size_t) (Q->r + 1) * j, d->Nz + (size_t) Q->rr * j, &d->cfz[j])) d->fail = 1;
+        if (nodedata(w, d->zs[j] * d->zs[j], &d->lD[j], d->Cz + (size_t) (Q->r + 1) * j, d->Nz + (size_t) Q->rr * j, &d->cfz[j])) dfl_raise(&d->fail, 1);
     }
     d->ck[2 * ch] = w->ck[0]; d->ck[2 * ch + 1] = w->ck[1];
     ptw_free(w); free(w);
 }
 static int direct(par_law *Q, int m, const int *js, const double *zs, cdouble *lD, cdouble *Cz, cdouble *Nz, cdouble *cfz)
 {
+    if (Q->tree) {                                   /* (the merged blocks, DET_TREE_W nodes at a time) */
+        det_twork *W = Q->tw; int r1 = Q->r + 1, rr = Q->rr, fx = Q->VM->start == 1;
+        for (int q0 = 0; q0 < m; q0 += DET_TREE_W) {
+            int n = imin(DET_TREE_W, m - q0);
+            for (int l = 0; l < n; l++) W->tau[l] = sq(zs[js ? js[q0 + l] : q0 + l]);
+            if (det_tree_eval(W, Q->tree, n)) return 1;
+            for (int l = 0; l < n; l++) {
+                int j = js ? js[q0 + l] : q0 + l;
+                lD[j] = CPX(W->lD.re[l], W->lD.im[l]); cfz[j] = fx ? W->cf[l] : DZERO;
+                memcpy(Cz + (size_t) r1 * j, W->C + r1 * l, r1 * sizeof(cdouble));
+                for (int i = 0; i < rr; i++) Nz[(size_t) rr * j + i] = fx ? W->Nc[rr * l + i] : DZERO;
+            }
+        }
+        return 0;
+    }
     int nt = dfl_nworkers(), fixed = law_fixed(Q);
     double ck1[2] = {0.0, 0.0};
     dir_ctx d = {Q, m, js, zs, lD, Cz, Nz, cfz, 1, 0, ck1};
@@ -622,6 +691,39 @@ static void tauinterp(const par_law *Q, int m, const int *js, const double *zs, 
                       int ntau, const double *tn, const double *bw, const cdouble *Lv, const cdouble *Cv, const cdouble *Nv, const cdouble *cfv)
 {
     int r = Q->r, rr = Q->rr;
+    if (Q->tree && ntau <= NTAU && r <= 40) {        /* (sixteen nodes at a time, the data as real columns) */
+        int fx = Q->VM->start == 1, nc = 2 * (r + 2 + (fx ? rr + 1 : 0)); double Y[4 * 44][NTAU];
+        for (int k = 0; k < ntau; k++) {
+            int c = 0;
+#define PUTC(v) do { cdouble v_ = (v); Y[c++][k] = creal(v_); Y[c++][k] = cimag(v_); } while (0)
+            PUTC(Lv[k]); for (int q = 0; q <= r; q++) PUTC(Cv[(size_t) (r + 1) * k + q]);
+            if (fx) { PUTC(cfv[k]); for (int q = 0; q < rr; q++) PUTC(Nv[(size_t) rr * k + q]); }
+#undef PUTC
+        }
+        for (int i0 = 0; i0 < m; i0 += 16) {
+            int n = imin(16, m - i0); double x[16], den[16] = {0}, w[NTAU][16], S[4 * 44][16]; int hit[16];
+            for (int l = 0; l < 16; l++) { int i = i0 + imin(l, n - 1); x[l] = sq(zs[js ? js[i] : i]); hit[l] = -1; }
+            for (int k = 0; k < ntau; k++) {
+                double t = tn[k], b = bw[k]; double *wk = w[k];
+                for (int l = 0; l < 16; l++) if (x[l] == t) hit[l] = k;
+                for (int l = 0; l < 16; l++) { wk[l] = b / (x[l] - t); den[l] += wk[l]; }
+            }
+            for (int c = 0; c < nc; c++) {
+                double a[16] = {0};
+                for (int k = 0; k < ntau; k++) { double y = Y[c][k]; const double *wk = w[k]; for (int l = 0; l < 16; l++) a[l] += wk[l] * y; }
+                for (int l = 0; l < 16; l++) S[c][l] = a[l] / den[l];
+            }
+            for (int l = 0; l < n; l++) {
+                int j = js ? js[i0 + l] : i0 + l, c = 0, h = hit[l]; cdouble *Cj = Cz + (size_t) (r + 1) * j, *Nj = Nz + (size_t) rr * j;
+#define GETC() (c += 2, h >= 0 ? CPX(Y[c - 2][h], Y[c - 1][h]) : CPX(S[c - 2][l], S[c - 1][l]))
+                lD[j] = GETC(); for (int q = 0; q <= r; q++) Cj[q] = GETC();
+                cfz[j] = DZERO; for (int q = 0; q < rr; q++) Nj[q] = DZERO;
+                if (fx) { cfz[j] = GETC(); for (int q = 0; q < rr; q++) Nj[q] = GETC(); }
+#undef GETC
+            }
+        }
+        return;
+    }
     for (int i = 0; i < m; i++) {
         int j = js ? js[i] : i;
         double x = zs[j] * zs[j], den = 0; int hit = -1;
@@ -648,18 +750,32 @@ static void tauinterp(const par_law *Q, int m, const int *js, const double *zs, 
     }
 }
 
+/* log D_V and the reciprocal roots mu at t = i tp, near the origin; with the merged blocks from the coefficients they give (mu the
+ * eigenvalues of the companion matrix) */
+static int probe(par_law *Q, ptw *w, double tp, cdouble *ld, cdouble *mu)
+{
+    if (!Q->tree) return ptw_parts(w, CPX(0.0, tp), ld, mu, law_fixed(Q) ? w->fx : NULL);
+    int r = Q->r; cdouble H[40 * 40];
+    if (r > 40) return ptw_parts(w, CPX(0.0, tp), ld, mu, NULL);
+    Q->tw->tau[0] = tp;
+    if (det_tree_eval(Q->tw, Q->tree, 1)) return 1;
+    *ld = CPX(Q->tw->lD.re[0], Q->tw->lD.im[0]);
+    for (int i = 0; i < r * r; i++) H[i] = DZERO;
+    for (int j = 0; j < r; j++) { H[r * j] = cneg(Q->tw->C[j + 1]); if (j + 1 < r) H[j + 1 + r * j] = DONE; }
+    return r > 0 && det_ceigvals(r, H, mu);
+}
 /* the grid in z and the data at its nodes (grid2) */
 static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phmax, int ntau, int interp, int gsub, int shifted, char *err, size_t errlen)
 {
-    int r = Q->r, rr = Q->rr, fixed = law_fixed(Q); double g02 = Q->g02;
+    int r = Q->r, rr = Q->rr; double g02 = Q->g02;
     ptw *w0 = malloc(sizeof *w0);
     if (ptw_init(w0, Q)) { free(w0); snprintf(err, errlen, "out of memory"); return 1; }
     double tp = 1e-6; cdouble ld;
-    if (ptw_parts(w0, CPX(0.0, tp), &ld, w0->mu, fixed ? w0->fx : NULL)) goto eig;
+    if (probe(Q, w0, tp, &ld, w0->mu)) goto eig;
     double EV = -cimag(ld) / (2 * tp);
     if (EV * tp > 1e-5) {
         tp = 1e-5 / EV;
-        if (ptw_parts(w0, CPX(0.0, tp), &ld, w0->mu, fixed ? w0->fx : NULL)) goto eig;
+        if (probe(Q, w0, tp, &ld, w0->mu)) goto eig;
         EV = -cimag(ld) / (2 * tp);
     }
     Q->Rt = EV > 0 ? 1 / (2 * EV) : 1.0;
@@ -705,7 +821,8 @@ static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phma
             Q->fC = malloc((size_t) (r + 1) * NG * nf * sizeof(cdouble)); Q->fN = calloc((size_t) rr * NG * nf, sizeof(cdouble));
             tauinterp(Q, NG * nf, NULL, Q->fz, flD, Q->fC, Q->fN, fcf, ntau, tn, bw, Lv, Cv, Nv, cfv);
             Q->fE = malloc(NG * nf * sizeof(cdouble));
-            for (int k = 0; k < NG * nf; k++) Q->fE[k] = cdivr(cexp(cadd(cscale(-0.5, flD[k]), cscale(g02, fcf[k]))), Q->fz[k]);
+            if (Q->tree) { for (int k = 0; k < NG * nf; k++) flD[k] = cadd(cscale(-0.5, flD[k]), cscale(g02, fcf[k])); par_gridexp(NG * nf, flD, Q->fz, Q->fE); }
+            else for (int k = 0; k < NG * nf; k++) Q->fE[k] = cdivr(cexp(cadd(cscale(-0.5, flD[k]), cscale(g02, fcf[k]))), Q->fz[k]);
             free(flD); free(fcf);
         }
         free(Lv); free(Cv); free(Nv); free(cfv);
@@ -741,7 +858,8 @@ static int grid2(par_law *Q, double tol, double zg, double ratio_up, double phma
     free(cb); free(nb);
     Q->ne = edges.n; Q->edges = edges.v; Q->nz = zz.n; Q->z = zz.v;
     Q->LE = malloc(zz.n * sizeof(cdouble)); Q->E = malloc(zz.n * sizeof(cdouble));
-    for (int k = 0; k < zz.n; k++) { Q->LE[k] = cadd(cscale(-0.5, LL.v[k]), cscale(g02, CF.v[k])); Q->E[k] = cdivr(cexp(Q->LE[k]), zz.v[k]); }
+    for (int k = 0; k < zz.n; k++) Q->LE[k] = cadd(cscale(-0.5, LL.v[k]), cscale(g02, CF.v[k]));
+    if (Q->tree) par_gridexp(zz.n, Q->LE, zz.v, Q->E); else for (int k = 0; k < zz.n; k++) Q->E[k] = cdivr(cexp(Q->LE[k]), zz.v[k]);
     Q->C = CC.v; Q->N = NN.v;
     Q->fslot = calloc(Q->ne, sizeof(int));
     for (int k = 0; k < fp.n; k++) Q->fslot[fp.v[k] - 1] = k + 1;
@@ -1668,6 +1786,179 @@ void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d)
 }
 double par_break(par_law *Q, int sg) { return tabof(Q, sg)->lb; }
 
+/* ------------------------------------------------------------------ sixteen arguments at once ---------------------- */
+/* (src/DFPar_batch.jl; the panels in dfl_par_batch.c)  A batch shares the first panel [0, e] of its smallest L and the nodes of
+ * the grid; psid takes over on the side on which the parabola turns, above the unit root (the peak), and where no first panel
+ * applies (L far down) */
+#define SPANL 6.0                    /* the range of L in a batch at most */
+#define BATCHTHR 24                  /* the batches (20 us each) from which the threads are worth waking */
+/* a panel's nodes after a cut into m pieces */
+typedef struct splitd { int p, m; double *z; cdouble *E, *C, *N; struct splitd *next; } splitd;
+/* the grid's data for one side sg: E and the coefficients of P in u ((i sg)^m C_m, conjugated for sg < 0), of s N(s) times i sg
+ * over u with a fixed start, node after node; the same on the rules on [0, e]; the panels' integral of 1/z by the Gauss rule */
+struct par_bdata { int sg; cdouble *E, *C, *N, *fE, *fC, *fN; double *lp, *lf; splitd *sp; };
+static dfl_lock_t SPLOCK = DFL_LOCK_INIT;
+static void bdata_free(par_bdata *B)
+{
+    if (!B) return;
+    free(B->E); free(B->C); free(B->N); free(B->fE); free(B->fC); free(B->fN); free(B->lp); free(B->lf);
+    for (splitd *s = B->sp; s;) { splitd *t = s->next; free(s->z); free(s->E); free(s->C); free(s->N); free(s); s = t; }
+    free(B);
+}
+static cdouble *bcol(const cdouble *A, int m, int n, int sg, int pw)     /* (i^(pw + row) A, A conjugated for sg < 0) */
+{
+    cdouble *R = malloc(((size_t) m * n + 1) * sizeof(cdouble)); if (!R) return NULL;
+    for (int j = 0; j < n; j++) for (int q = 0; q < m; q++) {
+        cdouble v = A[(size_t) m * j + q]; if (sg < 0) v = conj(v);
+        int e = (pw + q) & 3; R[(size_t) m * j + q] = e == 0 ? v : e == 1 ? cI(v) : e == 2 ? cneg(v) : cneg(cI(v));
+    }
+    return R;
+}
+static par_bdata *bdata(const par_law *Q, int sg)
+{
+    par_bdata *B = calloc(1, sizeof *B); if (!B) return NULL;
+    int np = Q->ne - 1, nf = Q->nf, r = Q->r, rr = Q->rr;
+    B->sg = sg; B->E = bcol(Q->E, 1, Q->nz, sg, 0); B->C = bcol(Q->C, r + 1, Q->nz, sg, 0); B->N = bcol(Q->N, rr, Q->nz, sg, 1);
+    B->fE = bcol(Q->fE, 1, NG * nf, sg, 0); B->fC = bcol(Q->fC, r + 1, NG * nf, sg, 0); B->fN = bcol(Q->fN, rr, NG * nf, sg, 1);
+    B->lp = malloc((np + 1) * sizeof(double)); B->lf = malloc((nf + 1) * sizeof(double));
+    if (!B->E || !B->C || !B->N || !B->fE || !B->fC || !B->fN || !B->lp || !B->lf) { bdata_free(B); return NULL; }
+    for (int p = 0; p < np; p++) { double s = 0; for (int g = 0; g < NG; g++) s += GW[g] / Q->z[NG * p + g]; B->lp[p] = (Q->edges[p + 1] - Q->edges[p]) / 2 * s; }
+    for (int k = 0; k < nf; k++) { double s = 0, e = Q->fz[NG * k] / (0.5 + 0.5 * GX[0]); for (int g = 0; g < NG; g++) s += GW[g] / Q->fz[NG * k + g]; B->lf[k] = e / 2 * s; }
+    return B;
+}
+static int batchable(const par_law *Q) { return (FAST & PAR_FAST_BATCH) && !Q->farst && Q->cpk == 0 && !Q->pkok; }
+/* the nodes of grid panel p (Julia's number) cut into m equal pieces, with the data there by the panel's interpolant (kept with
+ * the data B) (splitdata!) */
+static const splitd *splitdata(par_bdata *B, const par_law *Q, int p, int m)
+{
+    splitd *s;
+    dfl_lock(&SPLOCK); for (s = B->sp; s && !(s->p == p && s->m == m); s = s->next) { } dfl_unlock(&SPLOCK);
+    if (s) return s;
+    int r1 = Q->r + 1, rr = Q->rr, n = NG * m, j0 = NG * (p - 1); double lo = Q->edges[p - 1], hi = Q->edges[p], w[NG];
+    s = malloc(sizeof *s); if (!s) return NULL;
+    s->p = p; s->m = m; s->z = malloc(n * sizeof(double)); s->E = malloc(n * sizeof(cdouble)); s->C = malloc((size_t) r1 * n * sizeof(cdouble)); s->N = malloc((size_t) rr * n * sizeof(cdouble));
+    if (!s->z || !s->E || !s->C || !s->N) { free(s->z); free(s->E); free(s->C); free(s->N); free(s); return NULL; }
+    for (int k = 1; k <= m; k++) for (int g = 0; g < NG; g++) {
+        double x = (2 * k - 1 + GX[g]) / m - 1, den = 0; int i = NG * (k - 1) + g, hit = -1; s->z[i] = lo + (hi - lo) / 2 * (x + 1);
+        for (int h = 0; h < NG; h++) if (x == GX[h]) hit = h;
+        for (int h = 0; h < NG; h++) { w[h] = hit >= 0 ? (h == hit) : BARYG[h] / (x - GX[h]); den += w[h]; }
+        cdouble le = DZERO;
+        for (int h = 0; h < NG; h++) { w[h] /= den; le = cadd(le, cscale(w[h], Q->LE[j0 + h])); }
+        cdouble e = cdivr(cexp(le), s->z[i]); s->E[i] = B->sg < 0 ? conj(e) : e;
+        for (int q = 0; q < r1; q++) { cdouble t = DZERO; for (int h = 0; h < NG; h++) t = cadd(t, cscale(w[h], B->C[(size_t) r1 * (j0 + h) + q])); s->C[(size_t) r1 * i + q] = t; }
+        for (int q = 0; q < rr; q++) { cdouble t = DZERO; for (int h = 0; h < NG; h++) t = cadd(t, cscale(w[h], B->N[(size_t) rr * (j0 + h) + q])); s->N[(size_t) rr * i + q] = t; }
+    }
+    dfl_lock(&SPLOCK);
+    splitd *o; for (o = B->sp; o && !(o->p == p && o->m == m); o = o->next) { }
+    if (!o) { s->next = B->sp; B->sp = s; }
+    dfl_unlock(&SPLOCK);
+    if (o) { free(s->z); free(s->E); free(s->C); free(s->N); free(s); return o; }
+    return s;
+}
+/* the first panel that psid takes for exp(L) = oe (Julia's number; 0: none, psid does without it) */
+static int firstpanel(const par_law *Q, double oe, double a, double lam)
+{
+    const double *edges = Q->edges; int np = Q->ne - 1, pe = 0; double Rf = radius(Q, oe, a);
+    for (int p = 2; p <= np; p++) {
+        double e = edges[p], um, gm, x1, x2;
+        if (!(e < 1 && e <= Q->zm && e <= FPF * Rf)) break;
+        if (!(Q->fslot[p - 1] > 0)) continue;
+        umap0(e / 2, a, oe, &um, &gm, &x1, &x2);
+        if (!(lam * um * gm <= 8)) break;
+        pe = p;
+    }
+    return pe;
+}
+/* Psi and dPsi/dL at the n arguments L (increasing, n <= PAR_BW, within SPANL) of the side of B; ok[l] = 0 where the first panel
+ * of psid does not apply (or a panel's cut finds no memory): the caller then takes psid.  Every choice (the first panel, the cuts of
+ * a panel, Filon's factor) is each argument's own, the panel being taken once for every choice that occurs: an argument gets the
+ * bits that it would get alone or in any other batch, and the table of a law does not depend on the calls before (psibatch!,
+ * psibatchg!) */
+static void psibatch(const par_law *Q, int n, const double *L, par_bdata *B, par_bwork *W, cdouble *v, cdouble *d, int *ok)
+{
+    const double *edges = Q->edges; int np = Q->ne - 1, r = Q->r, r1 = r + 1, rr = Q->rr, pf[PAR_BW], ml[PAR_BW], pmin = np + 1; double lam = Q->lam, a = -B->sg * Q->c0, g02 = Q->g02, c0[PAR_BW];
+    int gen = a > 0 || g02 != 0 || Q->gsub != 1;
+    for (int l = 0; l < n; l++) { pf[l] = a < 0 ? 0 : firstpanel(Q, exp(L[l]), a, lam); ok[l] = pf[l] > 0; if (ok[l]) pmin = imin(pmin, pf[l]); }
+    if (pmin > np) return;
+    for (int l = n; l < PAR_BW; l++) pf[l] = pf[n - 1];
+    for (int l = 0; l < PAR_BW; l++) { double x = L[imin(l, n - 1)]; W->om[l] = exp(x); W->si[l] = exp(-x / 2); c0[l] = 0; }
+    par_bstart(W);
+    par_bstate st;
+    for (int p = pmin; p <= np; p++) {
+        double lo = edges[p - 1], hi = edges[p], hh = (hi - lo) / 2; int j = NG * (p - 1), nf = 0, nr = 0, mmax = 1;
+        for (int l = 0; l < PAR_BW; l++) { nf += pf[l] == p; nr += pf[l] > 0 && pf[l] < p; ml[l] = 1; }
+        if (nf > 0) {                                /* (the arguments whose first panel [0, edges[p]] is) */
+            int k = NG * (Q->fslot[p - 1] - 1); double e = hi;
+            if (nf < PAR_BW) par_bsave(W, &st);
+            if (gen) par_gpanel(W, r, Q->fz + k, B->fE + k, B->fC + (size_t) r1 * k, B->fN + (size_t) rr * k, e / 2, e / 2, lam, a, g02, 1);
+            else par_bpanel(W, r, Q->fz + k, B->fE + k, B->fC + (size_t) r1 * k, e / 2, e / 2, lam);
+            for (int l = 0; l < PAR_BW; l++) if (pf[l] == p) c0[l] = B->lf[k / NG]; else par_brestore(W, &st, l);
+        }
+        if (nr == 0) continue;
+        if (a > 0) for (int l = 0; l < PAR_BW; l++) { /* (the curvature of u(z) decreases in z: the first piece's midpoint decides) */
+            int m = 1;
+            while (lam * ucurv(0, lo + hh / m, a, W->om[l]) / 2 * sq(hh / m) > RESMAX && m < 1024) m *= 2;
+            ml[l] = m; if (pf[l] < p && pf[l] > 0) mmax = imax(mmax, m);
+        }
+        for (int m = 1; m <= mmax; m *= 2) {
+            int in = 0; for (int l = 0; l < PAR_BW; l++) in += pf[l] < p && pf[l] > 0 && ml[l] == m;
+            if (in == 0) continue;
+            if (in < PAR_BW) par_bsave(W, &st);
+            const splitd *D = m > 1 ? splitdata(B, Q, p, m) : NULL; double h1 = hh / m;
+            if (m > 1 && !D) { for (int l = 0; l < n; l++) ok[l] = 0; return; }
+            if (m > 1) for (int i = 0; i < m; i++) par_gpanel(W, r, D->z + NG * i, D->E + NG * i, D->C + (size_t) r1 * NG * i, D->N + (size_t) rr * NG * i, h1, lo + (2 * i + 1) * h1, lam, a, g02, hi <= 1.0);
+            else if (gen) par_gpanel(W, r, Q->z + j, B->E + j, B->C + (size_t) r1 * j, B->N + (size_t) rr * j, hh, (lo + hi) / 2, lam, a, g02, hi <= 1.0);
+            else par_bpanel(W, r, Q->z + j, B->E + j, B->C + (size_t) r1 * j, hh, (lo + hi) / 2, lam);
+            if (in < PAR_BW) for (int l = 0; l < PAR_BW; l++) if (!(pf[l] < p && pf[l] > 0 && ml[l] == m)) par_brestore(W, &st, l);
+        }
+        if (hi <= 1.0) for (int l = 0; l < PAR_BW; l++) if (pf[l] < p) c0[l] += B->lp[p - 1];
+    }
+    for (int l = 0; l < n; l++) {
+        if (gen) { double u1, g1, du1, dg1; umap0(1.0, a, W->om[l], &u1, &g1, &du1, &dg1); v[l] = CPX(W->S[0][l] + log(u1), W->S[1][l]); d[l] = CPX(W->S[2][l] + du1 / u1, W->S[3][l]); }
+        else { v[l] = CPX(W->S[0][l] - c0[l] - L[l] / 2, W->S[1][l]); d[l] = CPX(W->S[2][l] - 0.5, W->S[3][l]); }
+    }
+}
+/* Psi and dPsi/dL at all of L, by batches spread over the threads (psivals!) */
+typedef struct { double L; int i; } lkey;
+static int lcmp(const void *a, const void *b) { const lkey *x = a, *y = b; return x->L < y->L ? -1 : x->L > y->L ? 1 : x->i - y->i; }
+typedef struct { const par_law *Q; int sg, nb, nt; const lkey *k; const int *cuts; par_bdata *B; cdouble *v, *d; } pv_ctx_;
+static void psivals_body(int ch, void *vc)
+{
+    pv_ctx_ *c = vc; par_bwork *W = malloc(sizeof *W); pwork *PW = NULL; double L[PAR_BW]; cdouble v[PAR_BW], d[PAR_BW];
+    for (int b = ch; b < c->nb; b += c->nt) {
+        int i1 = c->cuts[b], n = c->cuts[b + 1] - i1;
+        for (int l = 0; l < n; l++) L[l] = c->k[i1 + l].L;
+        int ok[PAR_BW] = {0};
+        if (W) psibatch(c->Q, n, L, c->B, W, v, d, ok);
+        for (int l = 0; l < n; l++) if (!ok[l]) {
+            if (!PW) PW = pwork_new(c->Q);
+            psid(c->Q, L[l], c->sg, PW, &v[l], &d[l]);
+        }
+        for (int l = 0; l < n; l++) { c->v[c->k[i1 + l].i] = v[l]; c->d[c->k[i1 + l].i] = d[l]; }
+    }
+    pwork_free(PW); free(W);
+}
+static void psivals(const par_law *Q, int sg, par_bdata *B, int N, const double *L, cdouble *v, cdouble *d)
+{
+    lkey *k = malloc((N + 1) * sizeof(lkey)); int *cuts = malloc((N + 2) * sizeof(int)), nb = 0;
+    for (int i = 0; i < N; i++) k[i] = (lkey) {L[i], i};
+    qsort(k, N, sizeof(lkey), lcmp);
+    for (int i = 0; i < N; i++) if (i == 0 || i - cuts[nb - 1] >= PAR_BW || k[i].L - k[cuts[nb - 1]].L > SPANL) cuts[nb++] = i;
+    cuts[nb] = N;
+    pv_ctx_ c = {Q, sg, nb, 1, k, cuts, B, v, d};
+    int nw = nb >= BATCHTHR ? dfl_nworkers() : 1;
+    if (nw > 1) { c.nt = imin(nw, nb / 6); dfl_parfor(c.nt, psivals_body, &c); } else psivals_body(0, &c);
+    free(k); free(cuts);
+}
+
+int par_psibatch(par_law *Q, int n, const double *L, int sg, cdouble *v, cdouble *d)
+{
+    if (!batchable(Q) || -sg * Q->c0 < 0) return 1;
+    par_bdata *B = bdata(Q, sg); if (!B) return 1;
+    psivals(Q, sg, B, n, L, v, d); bdata_free(B);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ the lazy table in L --------------------------- */
 static par_tab *tab_new(int sg, int turn, double lb)
 {
@@ -1681,7 +1972,7 @@ static void tab_free(par_tab *T)
     free(T->lo.v); free(T->w.v); free(T->sc.v); free(T->off.v); free(T->mt.v);
     cvec_free(&T->V); cvec_free(&T->Dv); cvec_free(&T->VA); cvec_free(&T->DA); cvec_free(&T->VB);
     for (int i = 0; i < T->nyr; i++) if (T->yr[i].own) yn_free((par_yn *) T->yr[i].Y);
-    free(T->yr);
+    free(T->yr); bdata_free(T->bd);
     free(T);
 }
 static par_tab *tabof(par_law *Q, int sg)
@@ -1805,7 +2096,7 @@ static void buildbases_s(par_law *Q, par_tab *T, int nbs, const int *bs, const p
             leafrec *L = &acc[a]; if (L->j != j) continue;
             int n = L->n;
             int ok = tail3(L->cv, n) <= TTOL && tail3(L->cd, n) <= (turn ? TTOL : TTOLD) && (!turn || tail3(L->cb, n) <= TTOLD);
-            if (!ok) T->unres = jmax(T->unres, jmax(tail3(L->cv, n), jmax(tail3(L->cd, n), turn ? tail3(L->cb, n) : 0.0)));
+            if (!ok) { double u = jmax(tail3(L->cv, n), jmax(tail3(L->cd, n), turn ? tail3(L->cb, n) : 0.0)); T->unres = jmax(T->unres, u); T->ub[bs[j]] = jmax(T->ub[bs[j]], u); }
             const double *U = n == 9 ? UM9 : n == 17 ? UM17 : UM33; int mt = MTF * (n - 1) + 1;
             ipush(&T->off, T->V.n); ipush(&T->mt, mt);
             umul_push(&T->V, U, mt, n, L->cv);
@@ -1826,7 +2117,65 @@ static void buildbases_s(par_law *Q, par_tab *T, int nbs, const int *bs, const p
     }
     free(acc);
 }
-static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs) { buildbases_s(Q, T, nbs, bs, NULL); }
+/* a leaf of the batched fill: its base (a position in bs), the interval, the depth, the points it has and its values at the 65
+ * points, the coefficients */
+typedef struct { int j; double lo, w; int dep, n; cdouble v[65], d[65], cv[65], cd[65]; } bleaf;
+static int blcmp(const void *a, const void *b)
+{
+    const bleaf *x = *(bleaf *const *) a, *y = *(bleaf *const *) b;
+    return x->j != y->j ? x->j - y->j : x->lo < y->lo ? -1 : x->lo > y->lo;
+}
+/* the points (of 65, from 0) a leaf that has n takes next: the first and the step (newpts) */
+static void newpts(int n, int *k0, int *st) { *k0 = n == 0 ? 0 : n == 9 ? 4 : n == 17 ? 2 : 1; *st = n == 0 ? 8 : 2 * *k0; }
+static bleaf *bleaf_new(int j, double lo, double w, int dep) { bleaf *f = malloc(sizeof *f); f->j = j; f->lo = lo; f->w = w; f->dep = dep; f->n = 0; return f; }
+/* the fill of buildbases by batches (psivals): a leaf takes 9, 17, 33 and 65 points in turn (nested), and is halved where the last
+ * coefficients, squared by each doubling as those of an analytic function are, say that 65 will not do (a = rho^-(n - 1) now, the
+ * power 64/(n - 1) of it at 65 points, with 10^2 of doubt) (buildbatch!) */
+static void buildbatch(par_law *Q, par_tab *T, int nbs, const int *bs)
+{
+    if (nbs == 0) return;
+    if (!T->bd && !(T->bd = bdata(Q, T->sg))) { buildbases_s(Q, T, nbs, bs, NULL); return; }
+    int np = 0, cap = 64, nd = 0, capd = 64; bleaf **pend = malloc(cap * sizeof *pend), **done = malloc(capd * sizeof *done);
+    for (int j = 0; j < nbs; j++) pend[np++] = bleaf_new(j, BASES[bs[j]], BASES[bs[j] + 1] - BASES[bs[j]], 0);
+    while (np > 0) {
+        double *Lt = malloc((size_t) 32 * np * sizeof(double) + 8); cdouble *vt = malloc((size_t) 32 * np * sizeof(cdouble) + 8), *dt = malloc((size_t) 32 * np * sizeof(cdouble) + 8);
+        int N = 0, m = 0, nn = 0, k0, st; bleaf **next = malloc((size_t) 2 * np * sizeof *next);
+        for (int i = 0; i < np; i++) { bleaf *f = pend[i]; newpts(f->n, &k0, &st); for (int k = k0; k < 65; k += st) Lt[N++] = f->lo + f->w * (CCX65[k] + 1) / 2; }
+        psivals(Q, T->sg, T->bd, N, Lt, vt, dt); T->nev += N;
+        for (int i = 0; i < np; i++) {
+            bleaf *f = pend[i]; newpts(f->n, &k0, &st);
+            for (int k = k0; k < 65; k += st, m++) { f->v[k] = vt[m]; f->d[k] = dt[m]; }
+            int n = f->n = f->n == 0 ? 9 : 2 * f->n - 1, q = n == 9 ? 0 : n == 17 ? 1 : n == 33 ? 2 : 3, s = 64 / (n - 1), nw = (int) jround(f->w / WF), split = f->dep < DMAX && nw >= 2;
+            cdouble a[65], b[65]; for (int k = 0; k < n; k++) { a[k] = f->v[k * s]; b[k] = f->d[k * s]; }
+            par_rmul(n, n, CCB[q], a, f->cv); par_rmul(n, n, CCB[q], b, f->cd);
+            double tv = tail3(f->cv, n), td = tail3(f->cd, n), tm = jmax(tv, td * (TTOL / TTOLD));
+            if (tv <= TTOL && td <= TTOLD) { if (nd == capd) done = realloc(done, (capd *= 2) * sizeof *done); done[nd++] = f; }
+            else if (n < 65 && !(split && n >= 17 && pow(tm, 64.0 / (n - 1)) > 100 * TTOL)) next[nn++] = f;
+            else if (split) {
+                double h = (nw / 2) * WF; next[nn++] = bleaf_new(f->j, f->lo, h, f->dep + 1); next[nn++] = bleaf_new(f->j, f->lo + h, f->w - h, f->dep + 1); free(f);
+            } else { T->unres = jmax(T->unres, jmax(tv, td)); T->ub[bs[f->j]] = jmax(T->ub[bs[f->j]], jmax(tv, td)); if (nd == capd) done = realloc(done, (capd *= 2) * sizeof *done); done[nd++] = f; }
+        }
+        free(Lt); free(vt); free(dt); free(pend); pend = next; np = nn;
+    }
+    free(pend);
+    qsort(done, nd, sizeof *done, blcmp);
+    for (int i = 0; i < nd; i++) {
+        bleaf *f = done[i]; int n = f->n, q = n == 9 ? 0 : n == 17 ? 1 : n == 33 ? 2 : 3, mt = MTF * (n - 1) + 1; cdouble t[MTF * 64 + 1];
+        ipush(&T->off, T->V.n); ipush(&T->mt, mt);
+        par_rmul(mt, n, UMB[q], f->cv, t); for (int k = 0; k < mt; k++) cvec_push(&T->V, t[k]);
+        par_rmul(mt, n, UMB[q], f->cd, t); for (int k = 0; k < mt; k++) cvec_push(&T->Dv, t[k]);
+        dpush(&T->lo, f->lo); dpush(&T->w, f->w); dpush(&T->sc, (mt - 1) / f->w);
+        int c1 = (int) jround((f->lo - LG0) / WF) + 1, c2 = (int) jround((f->lo + f->w - LG0) / WF);
+        for (int c = c1; c <= c2; c++) T->map[c - 1] = T->lo.n;
+        free(f);
+    }
+    free(done);
+    for (int j = 0; j < nbs; j++) T->built[bs[j]] = 1;
+}
+static void buildbases(par_law *Q, par_tab *T, int nbs, const int *bs)
+{
+    if (batchable(Q) && !T->turn) buildbatch(Q, T, nbs, bs); else buildbases_s(Q, T, nbs, bs, NULL);
+}
 /* the quintic interpolation of the uniform table tb (one of T's arrays) at L (interp6) */
 static inline cdouble interp6(const par_tab *T, const cdouble *tb, double L)
 {
@@ -1924,6 +2273,10 @@ static void ensure(par_law *Q, par_tab *T, double La, double Lb)
     for (int b = b1; b <= b2; b++) if (!T->built[b - 1]) bs[n++] = b - 1;
     buildbases(Q, T, n, bs);
     if (Lb >= T->ltop && T->nasy == 0 && T->ltop < LTOP) fitasy(Q, T);
+    if (Q->track) {                                  /* (an argument that reaches LTOP0 has the asymptote, and with it every interval up to ltop) */
+        b2 = iclamp(ssl(BASES, NB + 1, Lb >= LTOP0 ? T->ltop - 1e-9 : Lb), 1, NB);
+        for (int b = b1; b <= b2; b++) Q->seen = jmax(Q->seen, T->ub[b - 1]);
+    }
 }
 
 /* ------------------------------------------------------------------ the rule in y ---------------------------------- */
@@ -1973,12 +2326,35 @@ static cdouble yfirst(const par_tab *T, double lq, int der, int isA, const par_y
     cdouble de = lookup(T, Le, 1);               /* Psi = Psi(L_eps) + log(y/eps) (+ O(y)), dPsi/dL = -1/2 + (dPsi(L_eps) + 1/2) y/eps */
     return der ? cscale(Y->eps, caddr(cscale(0.5, caddr(de, 0.5)), -0.5)) : cscale(Y->eps, cadd(caddr(lookup(T, Le, 0), -1), caddr(de, 0.5)));
 }
+/* the sum over Y's nodes of exp(i s y^2) G(L): above T->ltop from the moments of the rule (G + L/2 is a polynomial in y there),
+ * below by the quintic interpolation of interp6, the nodes of a leaf in one loop (yfast) */
+static cdouble yfast(const par_tab *T, const cdouble *tb, double lq, int s, int der, const par_yn *Y)
+{
+    int n = Y->n, m = ssl(Y->ylog, n, lq - T->ltop);  /* (the nodes before m: L >= ltop) */
+    const double *mr = Y->mr + (size_t) NASY * m, *mi = Y->mi + (size_t) NASY * m;
+    double x = exp((T->ltop - lq) / 2), xp = 1, ar = 0, ai = 0;
+    for (int j = 0; j < NASY; j++) {
+        double f = (der ? -j / 2.0 : 1.0) * xp, a = f * creal(T->asy[j]), b = f * cimag(T->asy[j]), u = mr[j], v = s * mi[j];
+        ar += a * u - b * v; ai += a * v + b * u; xp *= x;
+    }
+    if (der) { ar -= mr[0] / 2; ai -= s * mi[0] / 2; }
+    else { ar -= (lq * mr[0] - Y->lr[m]) / 2; ai -= s * (lq * mi[0] - Y->li[m]) / 2; }
+    while (m < n) {
+        double L = lq - Y->ylog[m]; int lf = T->map[(int) ((L - LG0) * (1 / WF))] - 1; double lo = T->lo.v[lf];
+        int m2 = m + ssl(Y->ylog + m, n - m, lq - lo); if (m2 <= m) m2 = m + 1;
+        par_yleaf(tb + T->off.v[lf], T->mt.v[lf], Y->ylog, Y->kr, Y->ki, lq - lo, T->sc.v[lf], s, m, m2, &ar, &ai);
+        m = m2;
+    }
+    return CPX(ar, ai);
+}
 /* 2 int_0^inf exp(i s y^2) G(L) dy, L = lq - 2 log y, with G = Psi (S on the turning side) or dPsi/dL (isA 0) or the chirp
  * amplitude A or A' + i B (isA 1); the panels of Y, Euler's transformation over the last neul.  G may jump at y = yb (the image of
  * the turning table's break): the panel that contains yb is then taken in two (yraw) */
 static cdouble yraw(const par_tab *T, double lq, int s, int der, int isA, const par_yn *Y, double yb)
 {
     cdouble acc = yfirst(T, lq, der, isA, Y);
+    if ((FAST & PAR_FAST_VALUE) && Y->kr && !isA && !(Y->eps < yb && yb < Y->edges[Y->ne - 1]) && T->nasy > 0 && lq - Y->ylog[Y->n - 1] > LG0)
+        return cscale(2, cadd(acc, yfast(T, der ? T->Dv.v : T->V.v, lq, s, der, Y)));
     int np = Y->np, neul = Y->neul, first = np - neul, k0 = 0, pb = ybpanel(Y, yb);
     cdouble ebuf[64];
     /* (the nodes whose L lies inside the uniform tables go to interp6 directly, the others to lookup; the products written
@@ -2307,6 +2683,7 @@ static double clenshaw(const double *c, int n, double x)
  * refitted with 2 NGAP and 4 NGAP nodes when off by more than 1e-12 in F or 1e-10 max(1, |f|) in f (gapfit!) */
 static void gapfit(par_law *Q)
 {
+    int track = Q->track; double seen = Q->seen; Q->track = 1; Q->seen = 0.0;
     double xc[4] = {-0.07, -0.03, 0.03, 0.07}, Fc[4], fc[4];
     for (int k = 0; k < 4; k++) { Fc[k] = fcdf(Q, xc[k]); fc[k] = fpdf(Q, xc[k]); }
     for (int n = NGAP; n <= 4 * NGAP; n *= 2) {
@@ -2327,6 +2704,7 @@ static void gapfit(par_law *Q)
         }
         if (eF <= 1e-12 && ef <= 1e-10) break;
     }
+    Q->gapseen = Q->seen; Q->track = track; Q->seen = seen;
 }
 static int ingap(double q) { return fabs(q) < QG / 2; }
 /* the guard: has the table of q's side left Psi unresolved beyond UNRESMAX (a fixed start with |c gamma0| above about 30), or,
@@ -2397,7 +2775,27 @@ static void prefill(par_law *Q, int n, const double *qs)
         }
     }
 }
+/* the formula's own values at q, never handed on, and ok[i]: does the guard take the one at q[i], judged by the base intervals of
+ * the table that this argument reads.  (unresolved looks at all that have been built, for whatever argument; the shortcuts ask
+ * here, so that the use of a panel is a matter of the law and the panel, not of the calls before.) */
 typedef struct { par_law *Q; int kind; const double *q; double *out; } pv_ctx;
+static void po_body(int i, void *v)
+{
+    pv_ctx *c = v; double q = c->q[i]; par_law *Q = c->Q;
+    if (ingap(q)) c->out[i] = clenshaw(c->kind == 2 ? Q->gapF : Q->gapf, Q->ngap, q / QG);
+    else c->out[i] = c->kind == 2 ? fcdf(Q, q) : fpdf(Q, q);
+}
+void par_values_own(par_law *Q, int kind, int n, const double *q, double *out, char *ok)
+{
+    for (int i = 0; i < n; i++) {
+        Q->track = 1; Q->seen = 0.0;
+        prefill(Q, 1, &q[i]);
+        Q->track = 0;
+        ok[i] = isfinite(q[i]) && nodesok(Q) && (ingap(q[i]) ? Q->gapseen : Q->seen) <= UNRESMAX;
+    }
+    pv_ctx c = {Q, kind, q, out};
+    if (dfl_nworkers() > 1 && n >= PAR_NTHR) dfl_parfor(n, po_body, &c); else for (int i = 0; i < n; i++) po_body(i, &c);
+}
 static void pv_body(int i, void *v)
 {
     pv_ctx *c = v; char e[8];
@@ -2443,6 +2841,8 @@ int par_quantile1(par_law *Q, double p, double x0, double tol, double *xo, char 
         if (F < 0) lo = x; else hi = x;
         if (ppdf(Q, x, &f, err, errlen)) return 1;
         double xn = f > 0 ? x - F / f : NAN;
+        /* (converged: at the root the rounding may put the last step just outside the bracket, and the midpoint would lead away) */
+        if (isfinite(f) && fabs(xn - x) < tol * dmax(1.0, fabs(x))) { *xo = xn; return 0; }
         if (!(isfinite(xn) && lo < xn && xn < hi)) xn = (lo + hi) / 2;
         if (fabs(xn - x) < tol * dmax(1.0, fabs(x)) || hi - lo < tol * dmax(1.0, fabs(x))) { *xo = xn; return 0; }
         x = xn;
@@ -2470,9 +2870,15 @@ int par_classical_model(const dfl_design *D, int start, double gls)
     }
     return 0;
 }
+static void blocks_free(par_law *Q)
+{
+    if (Q->tw) { det_twork_free(Q->tw); free(Q->tw); Q->tw = NULL; }
+    det_tree_free(Q->tree); Q->tree = NULL;
+}
 void par_law_free(par_law *Q)
 {
     if (!Q) return;
+    blocks_free(Q);
     free(Q->edges); free(Q->z); free(Q->E); free(Q->LE); free(Q->C); free(Q->N);
     tab_free(Q->tabs[0]); tab_free(Q->tabs[1]);
     free(Q->gapF); free(Q->gapf); free(Q->fslot); free(Q->fz); free(Q->fE); free(Q->fC); free(Q->fN); free(Q->mu0);
@@ -2481,7 +2887,7 @@ void par_law_free(par_law *Q)
     if (Q->hasMo) det_model_free(&Q->Mo);
     if (Q->P) det_prep_release(Q->P);
     if (Q->VM) det_vol_release(Q->VM);
-    free(Q);
+    par_fit_free(Q->fits[0]); par_fit_free(Q->fits[1]); free(Q);
 }
 /* the Newton step P(s)/P'(s) for the polynomial of the column Cj (r + 1 coefficients) */
 static inline cdouble newtonstep(const cdouble *Cj, int r, cdouble s)
@@ -2550,12 +2956,35 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
     Q->cminv = cmin;
     /* the model: the volatility model (several regimes) or the engine's model with its start */
     double cc = c;
+    /* (the one circle of before for a fixed start's numerator, a test switch, is the old route's) */
+    int blocks = (FAST & PAR_FAST_BLOCKS) && !(a->start == DFL_START_FIXED && a->gamma0 != 0 && !NCIRC);
+    /* a fixed start far out keeps the route before.  The formula itself, by either route, is off there (no deterministic terms,
+     * gamma0 = 6: F by 2e-7 at c = -60 and 1.5e-6 at c = -80, against 400-bit values), and what saves the value is the guard:
+     * the table of Psi taken one argument at a time is scattered, trips it, and the old engine's right value is returned.  A
+     * batch, whose arguments share their nodes, is as wrong but smooth, and the guard stays silent.  (The scatter exceeds 5e-10
+     * from |c gamma0| = 240 on in 780 laws, from 144 on in laws of three regimes, in units of the first one's standard
+     * deviation.)  Strictly above PAR_FAR */
+    if (a->start == DFL_START_FIXED && a->gamma0 != 0) {
+        double w1 = 1, ca = fabs(c);
+        if (Q->vc) { ca = 0; for (int i = 0; i < Q->vol.nreg; i++) ca = dmax(ca, fabs(Q->vc[i])); }
+        if (a->vol && a->vol->omega && a->vol->nreg > 0) {
+            const dfl_vol *v = a->vol; double m = 0;
+            for (int i = 0; i < v->nreg; i++) m += sq(v->omega[i]) * ((i + 1 < v->nreg ? v->breaks[i] : 1.0) - (i ? v->breaks[i - 1] : 0.0));
+            w1 = v->omega[0] / sqrt(m);
+        }
+        Q->farst = !(ca * fabs(a->gamma0) <= PAR_FAR * w1);
+        if (Q->farst) blocks = 0;
+    }
     if (a->vol) {
         dfl_det_opts o; dfl_det_defaults(&o);
         o.c0 = a->c0; o.start = a->start; o.gamma0 = a->gamma0; o.gls = a->gls; o.vol = a->vol;
         double c1 = c;
-        if (det_vol_args("dist_cdf", D, c, &o, 0, 1, &Q->VM, &c1, err, errlen)) { par_law_free(Q); return 1; }
+        if (det_vol_args("dist_cdf", D, c, &o, 0, blocks ? 3 : 1, &Q->VM, &c1, err, errlen)) { par_law_free(Q); return 1; }
         if (!Q->VM) cc = c1;
+    }
+    if (blocks && !Q->VM && cc <= 0) {               /* (one regime: its steps are cut into pieces like any others; blockmodel) */
+        if (det_tree_model(D, NULL, &cc, a->start, a->gamma0, a->gls, &Q->VM, err, errlen)) { par_law_free(Q); return 1; }
+        if (Q->VM) Q->one = 1;
     }
     if (!Q->VM) {
         if (!(Q->P = det_prep_cached(D, a->gls, err, errlen))) { par_law_free(Q); return 1; }
@@ -2584,7 +3013,8 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
             par_law_free(Q); return 1;
         }
     }
-    int lvl = cg >= (Q->VM ? 60 : 80) ? 2 : cg >= 25 || (fixed && Q->VM) ? 1 : 0;
+    int regs = Q->VM && !Q->one;
+    int lvl = cg >= (regs ? 60 : 80) ? 2 : cg >= 25 || (fixed && regs) ? 1 : 0;
     int gsub = !fixed ? 1 : (lvl == 0 ? 2 : lvl == 1 ? 4 : 6);
     double ratio_up = lvl == 0 ? 1.5 : lvl == 1 ? 1.2 : 1.1, phmax = lvl == 0 ? 4.0 : lvl == 1 ? 2.0 : 1.0, zg = 2.0;
     int interp = lvl == 0;
@@ -2603,8 +3033,14 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
         if (!(Q->xwown = malloc((size_t) gsub * NG * sizeof(double)))) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
         extweights(gsub, DEXT, Q->xwown); Q->xw = Q->xwown;
     }
-    if (grid2(Q, 1e-13, zg, ratio_up, phmax, NTAU, interp, gsub, shifted, err, errlen)) { par_law_free(Q); return 1; }
-    Q->cpk = Q->VM ? 0.0 : dmax(cc, 0.0);
+    if (blocks && Q->VM && Q->VM->step && Q->VM->P->p <= 12 && Q->VM->P->gdeg <= 7) {
+        Q->tree = det_tree_new(Q->VM, 1e-13); Q->tw = Q->tree ? calloc(1, sizeof *Q->tw) : NULL;
+        if (!Q->tw || det_twork_init(Q->tw, Q->tree)) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
+    }
+    int gbad = grid2(Q, 1e-13, zg, ratio_up, phmax, NTAU, interp, gsub, shifted, err, errlen);
+    blocks_free(Q);
+    if (gbad) { par_law_free(Q); return 1; }
+    Q->cpk = Q->VM ? 0.0 : dmax(cc, 0.0);            /* (one regime by the merged blocks: c <= 0) */
     if (peakroots(Q)) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
     Q->zm = sqrt(Q->taum);
     Q->cmin = cmin * dmax(1.0, Q->g02);
@@ -2742,6 +3178,7 @@ static void prule(par_law *Q, int sg, double eta, sprule *R)
     for (int i = 0; i < T->lo.n; i++) {
         dpush(&E, T->lo.v[i]); dpush(&E, T->lo.v[i] + T->w.v[i]);
         if (T->mt.v[i] > 200) dpush(&E, T->lo.v[i] + T->w.v[i] / 2);
+        if (T->mt.v[i] > 400) { dpush(&E, T->lo.v[i] + T->w.v[i] / 4); dpush(&E, T->lo.v[i] + 3 * T->w.v[i] / 4); }   /* (65 points: four panels) */
     }
     double wc = turn ? dmin(dmin(0.5 * eta, lc / 30), 0.5 * exp(T->lb)) : 0.0, lwc = turn ? log(wc) : -INFINITY;
     if (turn && isfinite(T->lb)) dpush(&E, T->lb);

@@ -29,9 +29,9 @@ static volatile int INVN_DONE = 0;
 static dfl_lock_t INVN_LOCK = DFL_LOCK_INIT;
 static void invn_init(void)
 {
-    if (INVN_DONE) return;
+    if (dfl_flag(&INVN_DONE)) return;
     dfl_lock(&INVN_LOCK);
-    if (!INVN_DONE) { for (int m = 1; m <= 1024; m++) INVN[m] = 1.0 / m; INVN_DONE = 1; }
+    if (!INVN_DONE) { for (int m = 1; m <= 1024; m++) INVN[m] = 1.0 / m; dfl_raise(&INVN_DONE, 1); }
     dfl_unlock(&INVN_LOCK);
 }
 static void ek(cdouble *e, cdouble z, int D)

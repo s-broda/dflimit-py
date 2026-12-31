@@ -124,7 +124,7 @@ int dfl_bound_note(dfl_bound_t *f)
 {
     if (!BOUND.bound) return 0;
     dfl_lock(&boundlock);
-    if (!f->bound) { f->need = BOUND.need; f->what = BOUND.what; *(volatile int *) &f->bound = BOUND.bound; }
+    if (!f->bound) { f->need = BOUND.need; f->what = BOUND.what; dfl_raise(&f->bound, BOUND.bound); }
     dfl_unlock(&boundlock);
     return 1;
 }

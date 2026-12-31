@@ -129,7 +129,7 @@ void dfl_det_empty_caches(void)
 static int PERM[7][720][6], NPERM[7]; static volatile int PERM_DONE = 0;
 static void perms_init(void)
 {
-    if (PERM_DONE) return;
+    if (dfl_flag(&PERM_DONE)) return;
     dfl_lock(&CLOCK_);
     if (!PERM_DONE) {
         NPERM[1] = 1; PERM[1][0][0] = 0;
@@ -142,7 +142,7 @@ static void perms_init(void)
             }
             NPERM[n] = c;
         }
-        PERM_DONE = 1;
+        dfl_raise(&PERM_DONE, 1);
     }
     dfl_unlock(&CLOCK_);
 }
@@ -336,7 +336,7 @@ typedef struct { const det_tm *Mo; double c, tau, a, b, h, g2; int k0, k1; volat
 static void fp_body(int k, void *v)
 {
     fp_ctx *o = v;
-    if (o->bad || det_failed(&o->st)) return;
+    if (dfl_flag(&o->bad) || det_failed(&o->st)) return;
     k += o->k0;
     char buf[DET_WORK_STACK]; tw_t W;
     if (tw_init(&W, o->Mo, buf, sizeof buf)) { det_fail(&o->st, "out of memory"); return; }
@@ -344,7 +344,7 @@ static void fp_body(int k, void *v)
     cdouble t = CPX(o->tau + o->a * (cosh(k * o->h) - 1), o->b * sinh(k * o->h)), dt = CPX(o->a * sinh(k * o->h), o->b * cosh(k * o->h)), ld, mu[64];
     if (tw_parts(&W, o->c, t, &ld, mu, fx)) det_fail(&o->st, "the eigenvalues of the reciprocal roots did not converge");
     double val = exp(-creal(ld) / 2 + (fx ? o->g2 * creal(fx->cf) : 0.0)) * cabs(cdiv(dt, t)) * o->h / M_PI;
-    if (!(isfinite(val) && val <= 2)) o->bad = 1;
+    if (!(isfinite(val) && val <= 2)) dfl_raise(&o->bad, 1);
     free(fx); tw_free(&W);
 }
 /* the asymptotic angle with a fixed start (and below c = -60): the smallest angle of PHI_FIXED at which every term
@@ -799,7 +799,7 @@ static unsigned long long vol_key(const dfl_design *D, int nreg, const double *l
     unsigned long long h = det_design_key(D, gls);
 #define MIX(p, n) do { const unsigned char *b_ = (const unsigned char *) (p); for (size_t i_ = 0; i_ < (n); i_++) { h ^= b_[i_]; h *= 1099511628211ULL; } } while (0)
     MIX(&nreg, sizeof nreg);
-    MIX(lam, (nreg + 1) * sizeof(double)); MIX(om, nreg * sizeof(double)); MIX(cr, nreg * sizeof(double));
+    h = det_hashd(det_hashd(det_hashd(h, lam, nreg + 1), om, nreg), cr, nreg);
     if (start != 0) {
         /* (the zero start keeps the key of before; a normal start mixes in its code and v0, NaN by one bit pattern) */
         unsigned long long vb; memcpy(&vb, &v0, 8); if (isnan(v0)) vb = 0x7ff8000000000000ULL;
@@ -907,28 +907,32 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
  * the jump date there), the design's own matrices, and with a normal start J(0) as the last functional with the matrices of
  * the engine's stationary start; in the cache of the volatility models (its key that of vol_model with the start, marked as
  * a model by two sweeps) */
-det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen)
+static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, int *unfit, char *err, size_t errlen)
 {
-    if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; one with gamma0 != 0 takes det_vol_model) */
-    if (start != 0 && start != 2) { snprintf(err, errlen, "step_model: the start must be zero (0) or stationary (2)"); return NULL; }
-    int nreg = v->nreg;
+    int nreg = v ? v->nreg : 1;          /* (v NULL: one regime) */
     double *lam = malloc((nreg + 1) * sizeof(double)), *om = malloc(nreg * sizeof(double)), *crc = malloc(nreg * sizeof(double));
     if (!lam || !om || !crc) { free(lam); free(om); free(crc); snprintf(err, errlen, "out of memory"); return NULL; }
     lam[0] = 0; for (int i = 0; i < nreg - 1; i++) lam[i + 1] = v->breaks[i]; lam[nreg] = 1;
     double s2 = 0;
-    for (int i = 0; i < nreg; i++) { om[i] = v->omega ? v->omega[i] : 1.0; s2 += om[i] * om[i] * (lam[i + 1] - lam[i]); }
+    for (int i = 0; i < nreg; i++) { om[i] = v && v->omega ? v->omega[i] : 1.0; s2 += om[i] * om[i] * (lam[i + 1] - lam[i]); }
     double sc = sqrt(s2);
     for (int i = 0; i < nreg; i++) { om[i] /= sc; crc[i] = cr[i]; }
-    unsigned long long key = vol_key(D, nreg, lam, om, crc, start, gls, NAN);
+    unsigned long long key = vol_key(D, nreg, lam, om, crc, start, gls, start == 1 ? g0 : NAN);
     { const char tag[] = "stepmodel"; for (size_t i = 0; i < sizeof tag; i++) { key ^= (unsigned char) tag[i]; key *= 1099511628211ULL; } }
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) { det_vmodel *VM = VOLC[i].VM; VM->refs++; dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return VM; }
     dfl_unlock(&CLOCK_);
     det_prep *P0 = det_prep_cached(D, gls, err, errlen);
     if (!P0) { free(lam); free(om); free(crc); return NULL; }
-    det_model_ref *mr = mref_new(P0, start, 0.0, err, errlen);
-    if (!mr) { det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
+    int bad = unfit && (P0->p > 12 || P0->gdeg > 7);
+    det_model_ref *mr = bad ? NULL : mref_new(P0, start, g0, err, errlen);
+    if (!mr) { if (bad) *unfit = 1; det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
     const det_prep *P = mr->Mo.P;        /* (det_vol_model) */
+    if (unfit) {
+        bad = P->p > 12 || P->gdeg > 7;
+        if (start == 1) { bad |= mr->Mo.cq != 0 || mr->Mo.N != P->N; for (int i = 0; i < mr->Mo.N; i++) if (mr->Mo.bq[i] != 0) bad = 1; }
+        if (bad) { *unfit = 1; dfl_lock(&CLOCK_); mref_unref_locked(mr); dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return NULL; }
+    }
     det_vmodel *VM = calloc(1, sizeof *VM);
     VM->mr = mr; VM->P = P; VM->nreg = nreg; VM->lam = lam; VM->om = om; VM->cr = crc; VM->key = key; VM->refs = 1; VM->step = 1;
     /* the boundaries of the steps: those of the regimes and the breaks of the prepared design (a break within 1e-12 of a
@@ -947,10 +951,10 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
     VM->L = malloc(n * sizeof(double)); VM->om2 = malloc(n * sizeof(double)); VM->c = malloc(n * sizeof(double));
     VM->pc = malloc(n * sizeof(int)); VM->jidx = malloc(n * sizeof(int)); VM->r0 = malloc(n * sizeof(double));
     double C1 = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0, j = 0, rg = 0; i < n; i++) {     /* (the pieces and the regimes in order: linear in n) */
         double mid = (bd[i] + bd[i + 1]) / 2;
-        int j = 0; while (j < P->np - 1 && mid > P->br[j + 1]) j++;
-        int rg = 0; while (rg < nreg - 1 && mid > lam[rg + 1]) rg++;
+        while (j < P->np - 1 && mid > P->br[j + 1]) j++;
+        while (rg < nreg - 1 && mid > lam[rg + 1]) rg++;
         VM->L[i] = bd[i + 1] - bd[i]; VM->om2[i] = om[rg] * om[rg]; VM->c[i] = crc[rg]; VM->pc[i] = j; VM->r0[i] = bd[i];
         VM->jidx[i] = 0;
         for (int q = 0; q < P->nj; q++) if (fabs(P->jl[q] - bd[i]) < 1e-12) { VM->jidx[i] = q + 1; break; }
@@ -982,6 +986,7 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
         memcpy(VM->A, P->A, (size_t) N * N * sizeof(double)); memcpy(VM->B, P->B, (size_t) N * N * sizeof(double));
         memcpy(VM->Lx, P->L, (size_t) N * r * sizeof(double)); memcpy(VM->Dv, P->Dv, r * sizeof(double));
         VM->r = r; VM->rp = P->rp; VM->rm = P->rm;
+        if (VM->start == 1) { VM->g0 = g0; VM->yb = malloc(imax(N, 1) * sizeof(double)); for (int i = 0; i < N; i++) VM->yb[i] = mr->Mo.yb[i]; }
     }
     dfl_lock(&CLOCK_);
     for (int i = 0; i < NVOLC; i++) if (VOLC[i].key == key) {
@@ -995,6 +1000,23 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
     VM->refs++;      /* the cache's */
     dfl_unlock(&CLOCK_);
     return VM;
+}
+det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen)
+{
+    if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; one with gamma0 != 0 takes det_vol_model) */
+    if (start != 0 && start != 2) { snprintf(err, errlen, "step_model: the start must be zero (0) or stationary (2)"); return NULL; }
+    return step_make(D, v, cr, start, 0.0, gls, NULL, err, errlen);
+}
+/* the model by two sweeps for the merged blocks (dfl_det_tree.c; blockmodel of DFPar.jl), of any number of regimes (v NULL:
+ * one) and with a fixed start J(0) = g0 too (start = 1, its shift in yb); *VM NULL without an error where the blocks do not
+ * apply: more than 12 trend functions, a degree above 7, or a fixed start in the denominator (GLS detrending,
+ * model_gls_fixed) */
+int det_tree_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, det_vmodel **VM, char *err, size_t errlen)
+{
+    if (start == 1 && g0 == 0) start = 0;
+    int unfit = 0;
+    *VM = step_make(D, v, cr, start, start == 1 ? g0 : 0.0, gls, &unfit, err, errlen);
+    return !*VM && !unfit;
 }
 det_path *det_vol_path(det_vmodel *VM, double phi, double hfac, char *err, size_t errlen)
 {

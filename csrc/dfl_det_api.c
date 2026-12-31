@@ -8,7 +8,7 @@
 void dfl_det_defaults(dfl_det_opts *o)
 {
     o->c0 = 0; o->start = DFL_START_ZERO; o->gamma0 = 0; o->gls = NAN; o->verified = 0; o->vtol = 1e-9; o->phi = NAN; o->hfac = NAN;
-    o->method = DFL_DET_AUTO; o->rule = DFL_RULE_AUTO; o->n = 0; o->ntail = 0; o->vol = NULL; o->rho = 1;
+    o->method = DFL_DET_AUTO; o->rule = DFL_RULE_AUTO; o->n = 0; o->ntail = 0; o->vol = NULL; o->rho = 1; o->shortcuts = -1;
 }
 static const dfl_det_opts *opts_or_default(const dfl_det_opts *o, dfl_det_opts *d) { if (o) return o; dfl_det_defaults(d); return d; }
 /* the largest c at which the general engine computes (gen_cmax of DFDet.jl): DFL_DET_CMAX0 without deterministic terms,
@@ -529,7 +529,8 @@ static void cr_str(char *buf, size_t len, int k, const double *cr, int vec)
  * the same values to rounding.  The variants: the one-step regression, GLS detrending (o->gls = cbar) and the statistic that
  * detrends first (D->first = 1), each with a zero or a stationary start (that of the first regime).  A fixed start with more
  * than one regime is taken with fixed = 1, as the formula along parabolas calls it (par_law_build), always as the first model;
- * its inversion on the engine's paths is not dependable under regimes, and the other callers are refused (VOL_FIXED_MSG) */
+ * (fixed = 3: the model by two sweeps whatever the number of regimes and with a fixed start too, where the merged blocks of
+ * dfl_det_tree.c apply, det_tree_model); its inversion on the engine's paths is not dependable under regimes, and the other callers are refused (VOL_FIXED_MSG) */
 int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_opts *o, int dense, int fixed, det_vmodel **VM, double *c1, char *err, size_t errlen)
 {
     const dfl_vol *v = o->vol;
@@ -565,6 +566,8 @@ int det_vol_args(const char *fn, const dfl_design *D, double c, const dfl_det_op
     }
     if (!rc) {
         if (k == 1) *c1 = cr[0];
+        else if ((fixed & 2) && det_tree_model(D, v, cr, zero0 ? DFL_START_ZERO : fx ? DFL_START_FIXED : DFL_START_STAT, o->gamma0, o->gls, VM, err, errlen)) rc = 1;
+        else if (*VM) { }                            /* (the model for the merged blocks, where they apply) */
         else if (!dense && !fx && k >= DFL_STEP_MIN) { if (!(*VM = det_step_model(D, v, cr, zero0 ? DFL_START_ZERO : DFL_START_STAT, o->gls, err, errlen))) rc = 1; }
         else if (!(*VM = det_vol_model(D, v, cr, zero0 ? DFL_START_ZERO : fx ? DFL_START_FIXED : DFL_START_STAT, o->gamma0, o->gls, NAN, err, errlen))) rc = 1;
     }
@@ -968,7 +971,13 @@ int dfl_det_local_power(const dfl_design *D, int n, const double *cs, double lev
     det_warn_clear(); det_warn_hold(1);
     if (statistic == 0) {
         rc = dfl_det_quantile(D, 1, &level, o->c0, isnan(o->gls) ? -3.5 : -2.5, 1e-11, o, &q, err, errlen);
-        for (int k = 0; k < n && !rc; k++) rc = dfl_det_dist(2, D, 1, &q, cs[k], o, &out[k], err, errlen);
+        int done = 0;
+        if (!rc && n > 1 && dfl_nworkers() > 1 && o->rho == 1 && !o->verified) {     /* (a law a thread; where one has an error, one by one for its message) */
+            const dfl_design **Ds = malloc(n * sizeof *Ds); double *qs = malloc(n * sizeof(double)); dfl_det_opts *os = malloc(n * sizeof *os);
+            if (Ds && qs && os) { for (int k = 0; k < n; k++) { Ds[k] = D; qs[k] = q; os[k] = *o; } done = !dfl_det_dist_each(2, n, Ds, qs, cs, os, out, err, errlen); }
+            free(Ds); free(qs); free(os);
+        }
+        for (int k = 0; k < n && !rc && !done; k++) rc = dfl_det_dist(2, D, 1, &q, cs[k], o, &out[k], err, errlen);
     } else {
         rc = dfl_det_coef_quantile(D, 1, &level, o->c0, -15.0, 1e-11, o, &q, err, errlen);
         for (int k = 0; k < n && !rc; k++) rc = dfl_det_coef(2, D, 1, &q, cs[k], o, &out[k], err, errlen);

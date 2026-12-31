@@ -32,7 +32,7 @@ static double fact(int k) { return FACT[k]; }
 static double pm1(int k) { return (k & 1) ? -1.0 : 1.0; }
 static void kan_init(void)
 {
-    if (KAN_DONE) return;
+    if (dfl_flag(&KAN_DONE)) return;
     dfl_lock(&KAN_LOCK);
     if (!KAN_DONE) {
         for (int k = 0; k <= 170; k++) FACT[k] = exp(lgamma(k + 1.0));        /* (as exp(loggamma(k + 1)) in the Julia package) */
@@ -54,7 +54,7 @@ static void kan_init(void)
         for (int j = 1; j <= 42; j++) DFL_KAN_SER_F1[j - 1] = (4.0 * j) / (ldexp(1.0, 2 * j) * fact(2 * j + 1));   /* e^{vt/2} h1/vt^3 */
         for (int j = 2; j <= 43; j++) DFL_KAN_SER_F2[j - 2] = (12 / fact(2 * j) - 4 / fact(2 * j - 1) - 12 / fact(2 * j + 1)) / ldexp(1.0, 2 * j);
         for (int k = 0; k <= 40; k++) { DFL_KAN_SER_CH[k] = 1 / (ldexp(1.0, 2 * k) * fact(2 * k)); DFL_KAN_SER_SHC[k] = 1 / (ldexp(1.0, 2 * k + 1) * fact(2 * k + 1)); }
-        KAN_DONE = 1;
+        dfl_raise(&KAN_DONE, 1);
     }
     dfl_unlock(&KAN_LOCK);
 }

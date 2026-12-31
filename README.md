@@ -55,7 +55,9 @@ The numbers come from a multithreaded C engine (a port of the Julia reference im
 | `ltratio_lincdf(b, a, cas, c=0, cbar=-13.5)` | P(U - aV <= b), cases DK and DG (a = nan: P(V <= b)) |
 | `power_envelope(c, cas="DK", alpha=0.05)` | the asymptotic power envelope of Elliott, Rothenberg and Stock (cases DK, DU, DG) |
 | `ltratio_threads(n)` | the number of worker threads of the engine |
+| `shortcuts(on)` | whether the t-ratio's distribution takes its two shortcuts (on by default; see "One method for the t-ratio's distribution") |
 | `trend`, `perron`, `fdesign`, `ltrend`, `design_from_matrix`, `detrend_first`, `weight_first`; `dist_cdf`, ..., `pt_*`, `lm_*`, `mza_*`, `msb_*` | the general engine: any deterministic terms, a design in place of `cas`, the keyword `engine` (see "The general engine") |
+| `dist_cdf_each(D, x, c=0, ...)`, `dist_quantile_each(D, p, c=0, ...)` | `dist_cdf` and `dist_quantile` for many laws in one call, one thread a law: each argument one value for all laws or a sequence with an element a law |
 | `volpath`, `cadf_c0`, `predictive_c0`, `hegy_t3_*`; `variance_profile(y, D, lags=0, residuals="null")` | the extensions of the limit (the keywords `vol` and `rho`; see "The extensions of the limit"); the variance profile of a series, a volatility path with one regime per observation |
 
 The case `cas` is a two-letter code: `D` (fixed start, `g0`, default 0) or `S` (stationary start, c <= -1e-4),
@@ -103,6 +105,16 @@ turn of the parabola, and the first value takes 5 to 9 ms in the C engine on one
 with the smooth window of the first version). The last eight laws are kept, so that a loop of scalar calls
 does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
 `x0 = -1.5` to `tol = 1e-11`.
+
+Two shortcuts, on by default, take the method's place where its values are known beforehand or can be interpolated, and
+reproduce its distribution function to about 1e-12. The three laws without a parameter (no deterministic terms, an
+intercept, a linear trend, at c = c0 = 0 with a zero start and a constant variance) come from fixed coefficients computed
+in extended precision. For any other law the distribution function and the density come from polynomials fitted to the
+method's own values when one call has 100 arguments or more on a stretch of two units, and 40 quantiles or more of one law
+from Newton's method on them, with a last step on the method's distribution function. Which of them a call uses depends on
+its arguments alone, and a scalar call at a law with a parameter never uses one. `shortcuts=False` in a call of the six
+functions, `dist_cdf_each` or `dist_quantile_each` turns them off for that call and `dflimit.shortcuts(False)` for all
+later calls (`dflimit.shortcuts()` returns the setting): every value then comes from the method.
 
 Values come from the previous engines in three situations only. The other functions of the package (the moments,
 the coefficient statistic, the ADFmax statistic, the regions except the parabola, which is the t-ratio's, the linear

@@ -41,6 +41,15 @@ def dfl_flag(v, name):
     return int(bool(v))
 
 
+def dfl_short(v):
+    """The keyword shortcuts, for the engine: 1 or 0, None (as `shortcuts` has set it) as -1."""
+    if v is None:
+        return -1
+    if not isinstance(v, (bool, np.bool_)):
+        raise TypeError("shortcuts must be True, False or None")
+    return int(bool(v))
+
+
 def dfl_num(v, name):
     """A real scalar, as a float (finiteness and range are checked by the engine)."""
     msg = f"{name} must be a single number"

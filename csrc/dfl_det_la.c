@@ -392,11 +392,11 @@ void det_fail(det_status *st, const char *fmt, ...)
     dfl_lock(&errlock);
     if (!st->err) {
         va_list ap; va_start(ap, fmt); vsnprintf(st->msg, sizeof st->msg, fmt, ap); va_end(ap);
-        st->err = 1;
+        dfl_raise(&st->err, 1);
     }
     dfl_unlock(&errlock);
 }
-static _Thread_local char DETWARN[2048];
+static _Thread_local char DETWARN[DET_WARN_LEN];
 static _Thread_local int DETHOLD = 0;
 /* (a composite function holds the warnings of its parts: the clearing at the entry of each part is then skipped) */
 void det_warn_clear(void) { if (!DETHOLD) DETWARN[0] = 0; }
@@ -411,4 +411,8 @@ void det_warn(const char *fmt, ...)
 }
 const char *dfl_det_warning(void) { return DETWARN[0] ? DETWARN : NULL; }
 /* (public: also any hold a call left on the thread, so that the next call starts clean) */
+/* the warnings of a law computed on a worker (dfl_det_dist_each): the thread's own put aside in save (DET_WARN_LEN bytes) and
+ * *hold, and put back, what came in between copied to got (NULL: dropped) */
+void det_warn_aside(char *save, int *hold) { memcpy(save, DETWARN, sizeof DETWARN); *hold = DETHOLD; DETWARN[0] = 0; DETHOLD = 1; }
+void det_warn_back(const char *save, int hold, char *got) { if (got) memcpy(got, DETWARN, sizeof DETWARN); memcpy(DETWARN, save, sizeof DETWARN); DETHOLD = hold; }
 void dfl_det_warning_clear(void) { DETWARN[0] = 0; DETHOLD = 0; }

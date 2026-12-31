@@ -63,11 +63,14 @@ static inline void dvec_free(dvec *a) { free(a->v); a->v = NULL; a->n = a->cap =
 /* the status of a computation that may run on the workers: the first error is kept (under a lock), with its message */
 typedef struct { volatile int err; char msg[512]; } det_status;
 void det_fail(det_status *st, const char *fmt, ...);
-static inline int det_failed(const det_status *st) { return *(const volatile int *) &st->err; }
+static inline int det_failed(const det_status *st) { return dfl_flag(&st->err); }
 /* the warning of the general engine on the calling thread (dfl_det_warning): the messages of one user-level call, joined */
 void det_warn(const char *fmt, ...);
 void det_warn_clear(void);
 void det_warn_hold(int on);       /* on = 1: keep the warnings across the calls that follow, 0: release */
+#define DET_WARN_LEN 2048
+void det_warn_aside(char *save, int *hold);
+void det_warn_back(const char *save, int hold, char *got);
 /* the classical engine's warning (dfl_warning, dfl_api.c) joined with msg, each message once: the router's composite calls */
 void dfl_warning_join(const char *msg);
 
@@ -143,6 +146,12 @@ int det_par_shift(const dfl_design *D, double c, double c0, int start, double ga
 /* the cached prepared design (prep_cached); release with det_prep_release */
 det_prep *det_prep_cached(const dfl_design *D, double cbar, char *err, size_t errlen);
 unsigned long long det_design_key(const dfl_design *D, double cbar);
+/* n doubles mixed into the hash h a word at a time (dkey of DFDet_vol.jl: a variance path of several hundred regimes) */
+static inline unsigned long long det_hashd(unsigned long long h, const double *x, int n)
+{
+    for (int i = 0; i < n; i++) { unsigned long long b; memcpy(&b, &x[i], 8); h = (h ^ b) * 0x9e3779b97f4a7c15ULL; h ^= h >> 32; }
+    return h;
+}
 void det_prep_release(det_prep *P);
 /* the helpers of the preparations (dfl_det_design.c) shared with dfl_det_paper2.c */
 det_prep *det_prep_new(const dfl_design *D);
@@ -312,6 +321,9 @@ extern int DET_NYSTROM_M;
  * regimes cr: start DFL_START_ZERO, or DFL_START_STAT (the stationary start of the first regime, om_1^2/(-2 c_1)); gls = cbar
  * GLS detrending (NaN: least squares); a reference (det_vol_release), with step = 1 */
 det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen);
+/* the same for the merged blocks (dfl_det_tree.c): any number of regimes (v NULL: one, at cr[0]), and a fixed start J(0) = g0 as
+ * well (start = 1; g0 and its shift yb set, the numerator without it); *VM NULL without an error where the blocks do not apply */
+int det_tree_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, det_vmodel **VM, char *err, size_t errlen);
 /* the work space of the two sweeps at one t (StepWork): the sub-steps (the steps cut where |theta| h > STEP_HMAX), the
  * backward solution, its scale and the tails T_j at their left ends, the running integrals, the point functionals met by the
  * forward sweep, Sigma (N x N) and the matrices of the transform; one per thread */

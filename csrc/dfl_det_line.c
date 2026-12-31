@@ -74,15 +74,15 @@ typedef struct { const dfl_prov *pv; const cdouble *t; cdouble *out; const int *
 static void raw_body(int j, void *v)
 {
     raw_ctx *r = v; char buf[DET_WORK_STACK]; det_work W;
-    if (det_work_init(&W, &r->pv->Mo, buf, sizeof buf)) { r->fail = 1; return; }
+    if (det_work_init(&W, &r->pv->Mo, buf, sizeof buf)) { dfl_raise(&r->fail, 1); return; }
     size_t N = W.N, N0 = W.N0;
     cdouble wkb[3 * 64], *wk = 2 * N * N + N0 * N0 <= 3 * 64 ? wkb : malloc((2 * N * N + N0 * N0) * sizeof(cdouble));
     int pvb[16], *piv = N <= 16 ? pvb : malloc(N * sizeof(int));
-    if (!wk || !piv) { r->fail = 1; det_work_free(&W); return; }
+    if (!wk || !piv) { dfl_raise(&r->fail, 1); det_work_free(&W); return; }
     int k = r->miss[j];
     PROVFAIL = 0;
     line_point(r->pv, &W, r->t[k], r->out + 3 * k, wk, piv);
-    if (PROVFAIL) r->fail = 1;
+    if (PROVFAIL) dfl_raise(&r->fail, 1);
     if (wk != wkb) free(wk);
     if (piv != pvb) free(piv);
     det_work_free(&W);

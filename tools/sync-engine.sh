@@ -26,15 +26,19 @@ PKG=$(cd "$(dirname "$0")/.." && pwd)
 ENGINE="dflimit.h dfl_lock.h dfl_vmath.h dfl_api.c dfl_double.c dfl_gen.c dfl_gilpelaez.c dfl_mgf.c dfl_moments.c
         dfl_single.c dfl_batch.c dfl_special.c dfl_threads.c tables.c"
 # the general engine (any deterministic terms) and the router over the two engines (dfl_det_step.c: the transform under
-# regimes by two sweeps and the variance profile of a series)
+# regimes by two sweeps and the variance profile of a series; dfl_det_tree.c with its header dfl_det_tree.h: the same
+# transform by merged blocks of regimes, several arguments at a time)
 GENERAL="dfl_det_int.h dfl_det_api.c dfl_det_design.c dfl_det_inner.c dfl_det_la.c dfl_det_mgf.c dfl_det_paper2.c
-         dfl_det_path.c dfl_det_route.c dfl_det_line.c dfl_det_tables.c dfl_det_ext.c dfl_det_step.c"
+         dfl_det_path.c dfl_det_route.c dfl_det_line.c dfl_det_tables.c dfl_det_ext.c dfl_det_step.c
+         dfl_det_tree.h dfl_det_tree.c"
 # the devices of Bao and Kan (dfl_kan.c includes the templates dfl_kan_jet.h and dfl_kan_logcf.h; dfl_det_kan.c for the
 # general engine's transform)
 KAN="dfl_kan_int.h dfl_kan.c dfl_kan_jet.h dfl_kan_logcf.h dfl_det_kan.c"
 # the t-ratio's distribution by the formula along parabolas (dfl_par.c with the internal header dfl_par_int.h; dfl_par_api.c,
-# its user-level functions and the cache of laws)
-PAR="dfl_par_int.h dfl_par.c dfl_par_api.c"
+# its user-level functions, the cache of laws and the calls for many laws; dfl_par_batch.c with its header dfl_par_batch.h,
+# the parabolic transform at sixteen arguments at a time; dfl_par_short.c with its fixed coefficients dfl_par_coefs.h, the
+# shortcuts)
+PAR="dfl_par_int.h dfl_par.c dfl_par_batch.h dfl_par_batch.c dfl_par_api.c dfl_par_short.c dfl_par_coefs.h"
 FADDEEVA="Faddeeva.cc Faddeeva.h faddeeva_shim.cpp"
 
 mkdir -p "$PKG/csrc"
