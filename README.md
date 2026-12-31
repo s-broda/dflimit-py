@@ -97,11 +97,12 @@ statistic that detrends first, and variance paths with one c or one c for each r
 function integrated along parabolas is tabulated once, and a value of the distribution function or of the density is
 then one integral of a fixed kernel. These functions take no `method` or `engine`: passing one is an error that names it.
 
-The distribution function at 1,000 arguments takes 12 to 17 ms from scratch on one thread and 4 to 9 ms on four (cases
-DK, DU, DT and a break in level and slope; an Apple M4 on mains power, 2 December 2026); a single value from scratch 2
-to 8 ms, and a further value of the same law about ten microseconds. On the side on which the parabola turns back
+With the shortcuts off, so that every value comes from the formula, the distribution function at 1,000 arguments takes
+4.2 to 4.6 ms from scratch on one thread and 2.1 to 2.6 ms on four (cases DK, DU, DT and a break in level and slope; an
+Apple M4 on mains power, 31 December 2026); a single value from scratch 0.4 to 0.7 ms, and a further value of the same
+law about 7 microseconds, of which the C engine takes three. On the side on which the parabola turns back
 (c0 > 0 with x < 0, c0 < 0 with x > 0) the oscillating part of the tabulated function is separated by a ray from the
-turn of the parabola, and the first value takes 5 to 9 ms in the C engine on one thread (3 December 2026; about 115 ms
+turn of the parabola, and the first value takes 3 to 9 ms in the C engine on one thread (thirteen laws; about 115 ms
 with the smooth window of the first version). The last eight laws are kept, so that a loop of scalar calls
 does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
 `x0 = -1.5` to `tol = 1e-11`.
@@ -302,8 +303,8 @@ names and arguments as in Julia, R and MATLAB:
   make the test reject too often), the observation after a jump taking the next one's value and the first `lags + 1`
   the mean of the first that exist. At it the functions with `vol` give the p-value of the t-ratio when the innovation
   variance changes in an unknown way. At the Treasury bill rate of the paper's illustration (681 observations, one
-  regime each, 19 lags; the four statistics of the illustration) the profile takes 0.2 ms, a first p-value 0.15 to
-  0.28 s and each further one 3 to 8 ms (ten threads, warm; November 30, 2026).
+  regime each, 19 lags; the four statistics of the illustration) the profile takes 0.25 ms, a first p-value 0.6 to
+  1.3 ms and each further one 10 to 30 microseconds (one thread or ten, warm; December 31, 2026).
 - **A normal component**: the keyword `rho` of the same functions, the limit rho tau_c0 + sqrt(1 - rho^2) Z of the
   covariate-augmented t-ratio of Hansen (1995) at `c0=cadf_c0(c, rho, R)` and of the t-ratio of the slope in a
   predictive regression with a regressor local to unity at `c0=predictive_c0(c, rho, b)` (`method` `"auto"`, `"shift"`,

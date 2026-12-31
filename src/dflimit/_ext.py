@@ -153,10 +153,8 @@ def variance_profile(y, D, *, lags=0, residuals="null"):
     of the usual size (in the paper's simulation 7.2% at the nominal 5% where "null" gives 5.5%); it is there so that
     the comparison can be reproduced.
 
-    The limit at the estimated profile is computed like that at a known one: from six regimes on the engine computes
-    the transform under regimes by two sweeps over the regimes, at a cost linear in their number, so that with several
-    hundred observations a first value takes under a second and each further one a few milliseconds. A residual that
-    is zero (to rounding) is refused.
+    The limit at the estimated profile is computed like that at a known one; with several hundred observations a first
+    value takes a few milliseconds. A residual that is zero (to rounding) is refused.
 
     Parameters
     ----------
