@@ -201,7 +201,7 @@ static int line_jumps(const dfl_design *D)
 }
 /* whether the span of the design is closed under differentiation: the derivatives d' lie in span{d} (the residual
  * E - C' G^{-1} C of the Gram matrix of (d, d') at most 1e-9 of its size; closed_under_derivative) */
-static int closed_under_derivative(const dfl_design *D)
+static int closed_under_derivative_(const dfl_design *D)
 {
     int K = D->K, d1 = D->deg + 1, np = D->np, n = 2 * K;
     if (K == 0) return 1;
@@ -225,6 +225,12 @@ static int closed_under_derivative(const dfl_design *D)
         ok = rmax <= 1e-9 * emax;
     }
     free(F); free(G); free(Gk); free(X);
+    return ok;
+}
+static int closed_under_derivative(const dfl_design *D)
+{
+    dfl_design R; int own = det_resolved(D, &R), ok = closed_under_derivative_(&R);
+    if (own) dfl_design_free(&R);
     return ok;
 }
 #define LINE_RANK_MSG "the line integral needs a numerator of rank one (a positive root) or two (one root of each sign)"

@@ -16,6 +16,7 @@ typedef struct {
     const det_vmodel *VM;                       /* a reference is the caller's business: the tree is freed before it */
     int p, ld, n;                               /* the trend functions; the rows of a coefficient matrix as stored; the leaves */
     double tcap;                                /* the tree serves |t| <= tcap (det_tree_eval rebuilds it when more is asked for) */
+    int up; double X, cm;                       /* is a c above zero?  the limits of a block, 2 |t| (int omega^2)(length) and |c| (length) */
     double *l, *om2, *c, *r0; int *pc, *jidx;   /* the leaves: length, omega^2, c, left end, piece, jump date */
     int nn, *deg, *lft, *rgt; size_t *off; double *tn, *Vh;      /* the nodes: degree, the parts (a leaf: minus its number, from 1), offset into E, the
                                                  * largest |t|, (int omega^2)(length) */
@@ -37,6 +38,7 @@ typedef struct {
     cdouble *Hm, *H0, *Q, *w1, *v1, *v2, *Sc, *Ac, *Xc, *sb;
     cdouble *C;                                 /* the result: the coefficients of D(., t)/D_V(t) in s, r + 1 a lane */
     cdouble f0[DET_TREE_W], cf[DET_TREE_W], *Nc;        /* a fixed start: E exp(sU + tV) = D^{-1/2} exp{g0^2 (cf + s N(s)/P(s))}, N in Nc, max(r, 1) a lane */
+    cdouble *G, *cn, *cd; int up;               /* of the fixed start (tree_deflate, adjform): 5 r, r + 1, r + 1 */
 } det_twork;
 int det_twork_init(det_twork *W, const det_tree *T);
 void det_twork_free(det_twork *W);

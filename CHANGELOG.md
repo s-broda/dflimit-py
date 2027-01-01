@@ -2,8 +2,21 @@
 
 ## 0.7.0
 
-The C engine is that of dflimit-matlab at 130ebd3. Every call written for 0.6.0 returns what it returned, but for a
-fixed start far from zero (below); the calls listed here as new were refused before.
+The C engine is that of dflimit-matlab at 304634f. Every call written for 0.6.0 returns what it returned, but for
+polynomial trends of order eight or more and a fixed start far from zero (below); the calls listed here as new were refused before.
+
+### Polynomial trends of order eight or more (1 January 2027)
+
+- `trend(p)` with p of eight or more returned the law of a smaller set of trend functions, without a warning, in 0.6.0 and
+  before: with p = 8 the distribution function at c = 0, x = -4 was 0.577 and is 0.705. Every function that takes a design
+  was affected, least squares and GLS detrending alike, and so were other designs whose trend functions are nearly
+  dependent as they are written: powers of r or of t in `fdesign` and `design_from_matrix` from order eight, a trend of
+  high order with breaks, exp(3r) next to exp(3.0000001r). (`ltrend(p)` was right.) The span of the trend functions is now
+  found from the singular values of their coefficients. `trend(p)` and `ltrend(p)` agree to 1e-11 or better up to p = 12;
+  orders five to seven, which were off by up to 1e-7, do too. From p = 14 `trend(p)` gives a `RuntimeWarning` that its
+  powers do not resolve the span in double precision and names `ltrend`. Trend functions of very different size (1 and
+  1e6 r) lost the smaller one in the same way, and do not any more; a trend function that is zero, or a combination of the
+  others, no longer raises an error.
 
 ### Fixed starts far from zero (31 December 2026)
 
@@ -12,10 +25,29 @@ fixed start far from zero (below); the calls listed here as new were refused bef
   and before, by up to about 1e-2 at and below the unit root and about 0.2 above it (c = c0 from 2, gamma0 from 10), and is
   corrected.
 - With a fixed start no value is taken from the old engines any more: where a check of the formula fails, the value is NaN,
-  with a `RuntimeWarning`, as it was under regimes already. This happens above the unit root with a large gamma0 (from 20 at
-  c = 2 to 4, from 40 at c = 0.5), with c0 > 0 and an intercept or a trend from |c gamma0| of about 300, with no
+  with a `RuntimeWarning`, as it was under regimes already. This happens above the unit root with a large gamma0 (from 15 at
+  c = 4, 20 at c = 3; with no deterministic terms from 20 at c = 2, 40 at c = 1 and 80 at c = 0.5), with c0 > 0 and an intercept or a trend from |c gamma0| of about 300, with no
   deterministic terms, c0 not zero and gamma0 from about 45, and in single cases with GLS detrending or regimes (an
   intercept, c = -40, gamma0 = 1, c0 = -1, standard deviations 3 and 1 with the break at 0.1).
+
+### The side on which the parabola turns, and laws above the unit root, faster (1 January 2027)
+
+- Where the parabola turns back (c0 > 0 with x < 0, c0 < 0 with x > 0), and above the unit root, the engine sums the
+  transform's integral a panel of sixteen nodes at a time (the new file `dfl_par_nodes.h`): a first value on these sides
+  takes a third to a half of the time. No value changes by more than about 1e-14, and some with a large fixed start, whose
+  sums overflowed (no deterministic terms, c = 0.5, gamma0 = 40), are no longer refused.
+- Laws of one regime above the unit root take the transform from merged blocks as those at and below it do: a first value
+  at c = 2 takes 1 to 2 ms in place of 3 to 8. With a fixed start and c above about 3.5 values change by up to 3e-10: the
+  closed form of before lost that much, the blocks agree with a computation in 32 digits to about 1e-12. Some laws with a
+  fixed start and c close to 4, whose values were NaN, have values now.
+- So do the last laws that did not: trend functions of degree eight or more, more than twelve of them, and GLS detrending
+  with a fixed start that enters the denominator. A first value with fourteen trend functions or a trend of order nine
+  takes 3 to 6 ms in place of 23 to 49.
+
+### At most 64 threads on Windows (1 January 2027)
+
+- The engine uses all processors by default (`ltratio_threads`), and on Windows now at most 64 threads. With more the
+  engine did not wait for the others to finish, because the system call it waits with takes no more than 64.
 
 ### Two shortcuts, with one switch (31 December 2026)
 

@@ -907,7 +907,7 @@ det_vmodel *det_vol_model(const dfl_design *D, const dfl_vol *v, const double *c
  * the jump date there), the design's own matrices, and with a normal start J(0) as the last functional with the matrices of
  * the engine's stationary start; in the cache of the volatility models (its key that of vol_model with the start, marked as
  * a model by two sweeps) */
-static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, int *unfit, char *err, size_t errlen)
+static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, char *err, size_t errlen)
 {
     int nreg = v ? v->nreg : 1;          /* (v NULL: one regime) */
     double *lam = malloc((nreg + 1) * sizeof(double)), *om = malloc(nreg * sizeof(double)), *crc = malloc(nreg * sizeof(double));
@@ -924,16 +924,9 @@ static det_vmodel *step_make(const dfl_design *D, const dfl_vol *v, const double
     dfl_unlock(&CLOCK_);
     det_prep *P0 = det_prep_cached(D, gls, err, errlen);
     if (!P0) { free(lam); free(om); free(crc); return NULL; }
-    int one = nreg == 1, bad = unfit && one && (P0->p > 12 || P0->gdeg > 7);      /* (with regimes the blocks always apply) */
-    det_model_ref *mr = bad ? NULL : mref_new(P0, start, g0, err, errlen);
-    if (!mr) { if (bad) *unfit = 1; det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
+    det_model_ref *mr = mref_new(P0, start, g0, err, errlen);
+    if (!mr) { det_prep_release(P0); free(lam); free(om); free(crc); return NULL; }
     const det_prep *P = mr->Mo.P;        /* (det_vol_model) */
-    if (unfit) {
-        bad = one && (P->p > 12 || P->gdeg > 7);
-        if (start == 1) bad |= mr->Mo.N != P->N;
-        if (start == 1 && one) { bad |= mr->Mo.cq != 0; for (int i = 0; i < mr->Mo.N; i++) if (mr->Mo.bq[i] != 0) bad = 1; }
-        if (bad) { *unfit = 1; dfl_lock(&CLOCK_); mref_unref_locked(mr); dfl_unlock(&CLOCK_); free(lam); free(om); free(crc); return NULL; }
-    }
     det_vmodel *VM = calloc(1, sizeof *VM);
     VM->mr = mr; VM->P = P; VM->nreg = nreg; VM->lam = lam; VM->om = om; VM->cr = crc; VM->key = key; VM->refs = 1; VM->step = 1;
     /* the boundaries of the steps: those of the regimes and the breaks of the prepared design (a break within 1e-12 of a
@@ -1009,18 +1002,16 @@ det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *
 {
     if (start == 1) start = 0;           /* (a fixed start with gamma0 = 0 is the zero start; one with gamma0 != 0 takes det_vol_model) */
     if (start != 0 && start != 2) { snprintf(err, errlen, "step_model: the start must be zero (0) or stationary (2)"); return NULL; }
-    return step_make(D, v, cr, start, 0.0, gls, NULL, err, errlen);
+    return step_make(D, v, cr, start, 0.0, gls, err, errlen);
 }
 /* the model by two sweeps for the merged blocks (dfl_det_tree.c; blockmodel of DFPar.jl), of any number of regimes (v NULL:
  * one) and with a fixed start J(0) = g0 too (start = 1, its shift in yb, its part in the denominator, GLS detrending, in bq and
- * cq); *VM NULL without an error where the blocks do not apply, which is with one regime only: more than 12 trend functions, a
- * degree above 7, or a fixed start in the denominator (model_gls_fixed).  With regimes the blocks always apply */
+ * cq); *VM NULL with an error */
 int det_tree_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, det_vmodel **VM, char *err, size_t errlen)
 {
     if (start == 1 && g0 == 0) start = 0;
-    int unfit = 0;
-    *VM = step_make(D, v, cr, start, start == 1 ? g0 : 0.0, gls, &unfit, err, errlen);
-    return !*VM && !unfit;
+    *VM = step_make(D, v, cr, start, start == 1 ? g0 : 0.0, gls, err, errlen);
+    return !*VM;
 }
 det_path *det_vol_path(det_vmodel *VM, double phi, double hfac, char *err, size_t errlen)
 {

@@ -15,11 +15,11 @@
  *     E = [M_2; R_2] [M_1 V_1] + [0 V_2; R_1 L_1 + L_2].                                                             (*)
  *
  * Every entry is an entire function of t with real Taylor coefficients (those of theta^2 = c^2 - 2 t omega^2 in cosh(theta x)
- * and sinh(theta x)/theta), of the size x^k/(2k)! with x = 2 |t| (int omega^2)(b - a), so that for x <= TREE_X = 16 sixteen
+ * and sinh(theta x)/theta), of the size x^k/(2k)! with x = 2 |t| (int omega^2)(b - a), so that for x <= TREE_X = 32 nineteen
  * or so coefficients give it to rounding.  The coefficients of one regime are closed forms (tree_leaf), those of a block follow
  * from (*) by multiplication of polynomials (tree_merge) along a binary tree; no quadrature and no exponential.  A block
- * carries the t up to which it may be used, x <= TREE_X and |c| (b - a) <= TREE_C; an evaluation takes the largest blocks
- * that its t allows.  Blocks end at the jumps of the trend functions, whose J(a) are functionals.
+ * carries the t up to which it may be used, x <= TREE_X and |c| (b - a) <= TREE_C (less above the unit root); an evaluation
+ * takes the largest blocks that its t allows.  Blocks end at the jumps of the trend functions, whose J(a) are functionals.
  *
  * The evaluation (tree_eval) is that of det_step_sweeps with blocks for sub-steps: Psi backward and F forward, with T_i =
  * R_i Psi(a), F_i = R_i F(a) (Psi and F as the vectors of the solution at the left end of the block) and the running sum H_i of
@@ -46,9 +46,13 @@
 #define TREE_INLINE static inline
 #endif
 /* the largest 2 |t| (int omega^2)(length) and the largest |c| (length) of a block; the size of the first term left out of its
- * Taylor series, and the largest degree */
-#define TREE_X 16.0
-#define TREE_C 1.0
+ * Taylor series, and the largest degree.  Where a c is above zero the smaller limits TREE_XUP and TREE_CUP hold: there E[.]
+ * carries e^{c h} with a transform of the size e^{-c h}, and a longer block loses the digits between (a cubic trend, c = 3.6,
+ * gamma0 = 2.4: F off by 9e-10 at (32, 4)) */
+#define TREE_X 32.0
+#define TREE_C 4.0
+#define TREE_XUP 16.0
+#define TREE_CUP 1.0
 #define TREE_DEL 1e-17
 #define TREE_DMAX 40
 
@@ -78,16 +82,16 @@ static double tree_zcap(const det_vmodel *M, double tol)
     return z;
 }
 /* into how many leaves regime i is cut */
-static int tree_cut(const det_vmodel *M, int i, double tcap)
+static int tree_cut(const det_vmodel *M, int i, double tcap, double X, double cm)
 {
-    return imax(1, imax((int) ceil(M->L[i] * sqrt(2 * tcap * M->om2[i] / TREE_X)), (int) ceil(fabs(M->c[i]) * M->L[i] / TREE_C)));
+    return imax(1, imax((int) ceil(M->L[i] * sqrt(2 * tcap * M->om2[i] / X)), (int) ceil(fabs(M->c[i]) * M->L[i] / cm)));
 }
 /* the work space of the leaves: the trend functions on the leaf, and the numbers that depend on (c h)^2 only, kept from leaf to
  * leaf */
 #define LEAF_K (TREE_DMAX + 1)
 typedef struct {
     int m, ng, d; double ga;                     /* the rows of the basis; the number of coefficients, the degree and (c h)^2 they are made for */
-    double inv[160];                             /* 1/k! */
+    double inv[300];                             /* 1/k! */
     double Cc[LEAF_K], Sc[LEAF_K];
     double *q, *mC, *mS, *vC, *vS, *w;           /* m x p; m x K; m x m x K */
 } leafwork;
@@ -97,7 +101,7 @@ static leafwork *leafwork_new(const det_prep *P)
     leafwork *W = malloc(sizeof *W);
     if (!W) return NULL;
     W->m = m; W->ga = NAN; W->ng = 0; W->d = -1;
-    W->inv[0] = 1; for (int k = 1; k < 160; k++) W->inv[k] = W->inv[k - 1] / k;
+    W->inv[0] = 1; for (int k = 1; k < 300; k++) W->inv[k] = W->inv[k - 1] / k;
     W->q = malloc(((size_t) m * imax(P->p, 1) + 4 * mk + m * mk) * sizeof(double));
     if (!W->q) { free(W); return NULL; }
     W->mC = W->q + (size_t) m * imax(P->p, 1); W->mS = W->mC + mk; W->vC = W->mS + mk; W->vS = W->vC + mk; W->w = W->vS + mk;
@@ -189,7 +193,7 @@ static void tree_leaf(det_tree *T, leafwork *W, int nd, int i)
  * two rows of [M V] at y (going up); ld and nc are constants at every call, so that the sums stay in registers */
 TREE_INLINE void tree_cols(double *restrict pk, const double *restrict y, const double *restrict z, int ld, int nc, size_t st, int n)
 {
-    double s[4 * 8];
+    double s[4 * 20];
     for (int i = 0; i < ld * nc; i++) s[i] = 0;
     for (int k = 0; k < n; k++) {
         for (int j = 0; j < nc; j++) {
@@ -213,7 +217,7 @@ TREE_INLINE void tree_merge_(double *E, size_t o, size_t oa, size_t ob, int d, i
         if (k <= db) { const double *b = E + ob + st * k; for (int i = 2 * ld; i < ld * q; i++) pk[i] += b[i]; }                                       /* + [0 V_2; 0 L_2] */
     }
 }
-/* any number of rows (more than six trend functions) */
+/* any number of rows (more than eighteen trend functions) */
 static void tree_merge_any(double *E, size_t o, size_t oa, size_t ob, int d, int da, int db, int q, int ld)
 {
     size_t st = (size_t) ld * q;
@@ -237,6 +241,12 @@ static void tree_merge(det_tree *T, int nd)
     case 4: MERGE(4); break;
     case 6: MERGE(6); break;
     case 8: MERGE(8); break;
+    case 10: MERGE(10); break;
+    case 12: MERGE(12); break;
+    case 14: MERGE(14); break;
+    case 16: MERGE(16); break;
+    case 18: MERGE(18); break;
+    case 20: MERGE(20); break;
     default: tree_merge_any(T->E, T->off[nd], T->off[a], T->off[b], T->deg[nd], T->deg[a], T->deg[b], q, T->ld);
     }
 #undef MERGE
@@ -253,7 +263,7 @@ static int tree_node(det_tree *T, int i1, int i2, size_t *len, nodesum *s)
         s->V = u.V + v.V; s->h = u.h + v.h; s->ch = u.ch + v.ch;
     }
     int nd = T->nn++;
-    double Vh = s->V * s->h, tn = s->ch > TREE_C * (1 + 1e-9) ? -1.0 : dmin(T->tcap, TREE_X * (1 + 1e-9) / (2 * Vh));    /* (tn < 0: not to be used) */
+    double Vh = s->V * s->h, tn = s->ch > T->cm * (1 + 1e-9) ? -1.0 : dmin(T->tcap, T->X * (1 + 1e-9) / (2 * Vh));    /* (tn < 0: not to be used) */
     T->off[nd] = *len; T->deg[nd] = tn < 0 ? -1 : tree_deg(2 * tn * Vh); T->tn[nd] = tn; T->Vh[nd] = Vh; T->lft[nd] = a; T->rgt[nd] = b;
     *len += (size_t) (T->deg[nd] + 1) * T->ld * (2 + T->p);
     return nd;
@@ -265,7 +275,9 @@ static int tree_build(det_tree *T, double tcap)
     const det_vmodel *M = T->VM; int n = 0;
     tree_clear(T);
     T->tcap = tcap; T->p = M->P->p; T->ld = 2 * ((3 + T->p) / 2); T->nn = T->nr = 0;
-    for (int i = 0; i < M->np; i++) n += tree_cut(M, i, tcap);
+    int up = 0; for (int i = 0; i < M->np; i++) up |= M->c[i] > 0;
+    T->up = up; T->X = up ? TREE_XUP : TREE_X; T->cm = up ? TREE_CUP : TREE_C;
+    for (int i = 0; i < M->np; i++) n += tree_cut(M, i, tcap, T->X, T->cm);
     T->n = n;
     T->l = malloc((size_t) 4 * n * sizeof(double)); T->pc = malloc((size_t) 4 * n * sizeof(int));
     T->off = malloc((size_t) 2 * n * (sizeof(size_t) + 2 * sizeof(double) + 3 * sizeof(int)));
@@ -273,7 +285,7 @@ static int tree_build(det_tree *T, double tcap)
     T->om2 = T->l + n; T->c = T->om2 + n; T->r0 = T->c + n; T->jidx = T->pc + n; T->roots = T->jidx + n; T->rootj = T->roots + n;
     T->tn = (double *) (T->off + 2 * (size_t) n); T->Vh = T->tn + 2 * (size_t) n; T->deg = (int *) (T->Vh + 2 * (size_t) n); T->lft = T->deg + 2 * (size_t) n; T->rgt = T->lft + 2 * (size_t) n;
     for (int i = 0, k = 0; i < M->np; i++) {
-        int ns = tree_cut(M, i, tcap); double h = M->L[i] / ns;
+        int ns = tree_cut(M, i, tcap, T->X, T->cm); double h = M->L[i] / ns;
         for (int m = 0; m < ns; m++, k++) {
             T->l[k] = h; T->om2[k] = M->om2[i]; T->c[k] = M->c[i]; T->pc[k] = M->pc[i]; T->r0[k] = M->r0[i] + m * h; T->jidx[k] = m == 0 ? M->jidx[i] : 0;
         }
@@ -320,12 +332,13 @@ int det_twork_init(det_twork *W, const det_tree *T)
     W->p = p; W->N = N; W->r = r; W->nq = nq;
     size_t NN = (size_t) N * N;
     W->S = calloc(2 * NN + (size_t) N * (r + 1) + (size_t) N * r1 + 2 * nq + N + 5 * (size_t) p, sizeof(det_lc));
-    W->Hm = malloc(((size_t) 2 * r1 * r1 + (size_t) (r + 1) * (r + 1) + 3 * r1 + 2 * NN + (size_t) N * (r + 1) + (size_t) TW * (r + 1) + (size_t) TW * r1 + N) * sizeof(cdouble));
+    W->Hm = malloc(((size_t) 2 * r1 * r1 + (size_t) (r + 1) * (r + 1) + 3 * r1 + 2 * NN + (size_t) N * (r + 1) + (size_t) TW * (r + 1) + (size_t) TW * r1 + N + 5 * (size_t) r1 + 2 * (size_t) (r + 1)) * sizeof(cdouble));
     W->qs = malloc((size_t) nq * TW * sizeof(double)); W->qidx = malloc((nq + N) * sizeof(int));
     if (!W->S || !W->Hm || !W->qs || !W->qidx) { det_twork_free(W); return 1; }
     W->A = W->S + NN; W->X = W->A + NN; W->Z = W->X + (size_t) N * (r + 1); W->q = W->Z + (size_t) N * r1; W->gq = W->q + nq; W->m = W->gq + nq; W->pw = W->m + N;
     W->H0 = W->Hm + (size_t) r1 * r1; W->Q = W->H0 + (size_t) r1 * r1; W->w1 = W->Q + (size_t) (r + 1) * (r + 1); W->v1 = W->w1 + r1; W->v2 = W->v1 + r1;
     W->Sc = W->v2 + r1; W->Ac = W->Sc + NN; W->Xc = W->Ac + NN; W->C = W->Xc + (size_t) N * (r + 1); W->Nc = W->C + (size_t) TW * (r + 1); W->sb = W->Nc + (size_t) TW * r1;
+    W->G = W->sb + N; W->cn = W->G + 5 * (size_t) r1; W->cd = W->cn + r + 1; W->up = T->up;
     W->act = W->qidx + nq;
     return 0;
 }
@@ -450,13 +463,82 @@ static void charcoef(cdouble *C, cdouble *H, cdouble *Q, int r)
 #undef HH
 #undef QQ
 }
+/* q = the n coefficients of x' adj(I - s A) y, A' = H[i0:i0+n, i0:i0+n] (H r x r), with the coefficients of det(I - s A) in W->cd:
+ * from a second determinant,
+ *
+ *     det(I - s (A - kap y x')) = det(I - s A) + kap s x' adj(I - s A) y,
+ *
+ * kap such that the two matrices are of one size.  (The recursion v_k = A v_{k-1} + C_k y of before loses digits with every step: a
+ * fixed start with twelve trend functions or more had its density off by 1e-9 to 1e-6.)  q may be x */
+static void adjform(cdouble *q, det_twork *W, int i0, int n, const cdouble *x, const cdouble *y)
+{
+    int r = W->r; const cdouble *H = W->H0 + i0 + (size_t) i0 * r; cdouble *B = W->Hm, *D = W->cn; double a = 0, ax = 0, ay = 0;
+    for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) a = dmax(a, cabs2(H[i + (size_t) j * r]));
+    for (int i = 0; i < n; i++) { ax = dmax(ax, cabs2(x[i])); ay = dmax(ay, cabs2(y[i])); }
+    if (n <= 1 || ax == 0 || ay == 0 || a == 0) {
+        cdouble acc = DZERO; for (int i = 0; i < n; i++) acc = cadd(acc, cm(x[i], y[i]));
+        for (int k = 0; k < n; k++) q[k] = k == 0 ? acc : DZERO;
+        return;
+    }
+    double kap = sqrt(a / (ax * ay));
+    for (int j = 0; j < n; j++) { cdouble f = cscale(kap, y[j]); for (int i = 0; i < n; i++) B[i + (size_t) j * n] = csub(H[i + (size_t) j * r], cm(f, x[i])); }
+    charcoef(D, B, W->Q, n);
+    for (int k = 0; k < n; k++) q[k] = cscale(1 / kap, csub(D[k + 1], W->cd[k + 1]));
+}
+/* N(s) = (Dv w)' adj(I - s A) w, A = H', and det(I - s A) where one eigenvalue mu of A is far above the others, as it is above the
+ * unit root, where it grows like e^{2c}: the recursion of before multiplied by A r - 1 times and kept nothing of the leading
+ * coefficients, which the integrand needs at a large s (a level and a trend with a break, c = 9, gamma0 = 6: exp(g0^2 s N/P)
+ * overflowed).  The eigenvector z (largest component one) by iteration, and with S = [1 0; z_2 I]
+ *
+ *     S^{-1} A S = [mu b'; 0 A_2],   det(I - s A) = (1 - s mu) P_2(s),   N = x_1 y_1 P_2 + s x_1 b' v(s) + (1 - s mu) x_2' v(s),
+ *
+ * x = S' Dv w, y = S^{-1} w, v(s) = adj(I - s A_2) y_2 (adjform).  0 where the iteration does not settle: then no eigenvalue is far
+ * above the others and adjform on the whole loses nothing */
+static int tree_deflate(det_twork *W, const det_vmodel *M, int l)
+{
+    int r = W->r, q = 0, n = r - 1, ok = 0; cdouble *H = W->H0, *w = W->w1, *z = W->G, *y = z + r, *x = y + r, *v = x + r, *u = v + r, mu, *c = W->cd;
+#define HT(i, j) H[(i) + (size_t) (j) * r]
+    for (int i = 0; i < r; i++) z[i] = DONE;
+    for (int it = 0; it < 24 && !ok; it++) {
+        for (int i = 0; i < r; i++) { cdouble acc = DZERO; for (int j = 0; j < r; j++) acc = cadd(acc, cm(HT(j, i), z[j])); u[i] = acc; }
+        q = 0; for (int i = 1; i < r; i++) if (cabs2(u[i]) > cabs2(u[q])) q = i;
+        if (cabs2(u[q]) == 0) return 0;
+        cdouble iu = cinvs(u[q]); double d = 0;
+        for (int i = 0; i < r; i++) { cdouble a = cm(u[i], iu); double e = sqrt(cabs2(csub(a, z[i]))); if (!(e <= d)) d = e; z[i] = a; }
+        ok = d <= 1e-15;
+    }
+    if (!ok) return 0;
+    for (int i = 0; i < r; i++) { y[i] = w[i]; x[i] = cscale(M->Dv[i], w[i]); }
+    if (q != 0) {                                    /* (the largest component first) */
+        for (int j = 0; j < r; j++) { cdouble a = HT(0, j); HT(0, j) = HT(q, j); HT(q, j) = a; }
+        for (int i = 0; i < r; i++) { cdouble a = HT(i, 0); HT(i, 0) = HT(i, q); HT(i, q) = a; }
+        cdouble a = z[0]; z[0] = z[q]; z[q] = a; a = y[0]; y[0] = y[q]; y[q] = a; a = x[0]; x[0] = x[q]; x[q] = a;
+    }
+    mu = DZERO; for (int j = 0; j < r; j++) mu = cadd(mu, cm(HT(j, 0), z[j]));      /* (the eigenvalue from the settled vector) */
+    for (int i = 1; i < r; i++) { x[0] = cadd(x[0], cm(z[i], x[i])); y[i] = csub(y[i], cm(z[i], y[0])); }
+    /* A_2' = H[1:, 1:] - b z_2', its transpose kept as H is; b' = the first row of A, H[1:, 0] */
+    cdouble *B = W->Hm;
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) B[j + (size_t) i * n] = HT(j + 1, i + 1) = csub(HT(j + 1, i + 1), cm(z[i + 1], HT(j + 1, 0)));
+    charcoef(c, B, W->Q, n);
+    for (int k = 0; k <= r; k++) W->C[k + (size_t) l * (r + 1)] = csub(k <= n ? c[k] : DZERO, k > 0 ? cm(mu, c[k - 1]) : DZERO);
+    for (int i = 0; i < n; i++) u[i] = HT(i + 1, 0);
+    adjform(v, W, 1, n, u, y + 1);                   /* b' v(s), then x_2' v(s) */
+    adjform(u, W, 1, n, x + 1, y + 1);
+    cdouble pb = DZERO, px = DZERO, xy = cm(x[0], y[0]);      /* b' v_{k-1}, x_2' v_{k-1} */
+    for (int k = 0; k <= n; k++) {
+        cdouble b = k < n ? v[k] : DZERO, a = k < n ? u[k] : DZERO;
+        W->Nc[k + (size_t) l * r] = csub(cadd(cadd(cm(xy, c[k]), cm(x[0], pb)), a), cm(mu, px));
+        pb = b; px = a;
+    }
+#undef HT
+    return 1;
+}
 /* the fixed start's part at lane l, from X = M_0^{-1} [L, (t B - b_1/2 E_11) m] (m the mean per unit of J(0)): cf = phi(0)/2 + m'
- * X_{r+1}, and the coefficients of N(s) = w' Dv adj(I - s H') w, w = X_{1:r}' m + L' y, by v_k = H' v_{k-1} + C_k w, v_0 = w,
- * N_k = (Dv w)' v_k.  With the start in the denominator (GLS detrending, model_gls_fixed) V has J(0) b' (ell + J(0) y) + J(0)^2 cq more,
+ * X_{r+1}, and the coefficients of N(s) = w' Dv adj(I - s H') w, w = X_{1:r}' m + L' y, by adjform.  With the start in the denominator (GLS detrending, model_gls_fixed) V has J(0) b' (ell + J(0) y) + J(0)^2 cq more,
  * b = bq: t b/2 in the right-hand side r + 1, and cf + t (cq + b' y + b' m/2 + (Sigma b)' X_{r+1}), w + t X_{1:r}' Sigma b */
 static void tree_start(det_twork *W, const det_vmodel *M, int l)
 {
-    int N = W->N, r = W->r; const cdouble *X = W->Xc, *H = W->H0, *C = W->C + (size_t) l * (r + 1); cdouble *w = W->w1, *v = W->v1, *u = W->v2, acc = DZERO;
+    int N = W->N, r = W->r; const cdouble *X = W->Xc; cdouble *w = W->w1, *v = W->v1, acc = DZERO;
     for (int i = 0; i < N; i++) acc = cadd(acc, cm(lcget(&W->m[i], l), X[i + (size_t) r * N]));
     W->cf[l] = cadd(cscale(0.5, W->f0[l]), acc);
     int lin = M->cq != 0; if (M->bq) for (int i = 0; i < N; i++) lin |= M->bq[i] != 0;
@@ -472,16 +554,12 @@ static void tree_start(det_twork *W, const det_vmodel *M, int l)
     for (int j = 0; j < r; j++) {
         acc = DZERO; for (int i = 0; i < N; i++) acc = cadd(acc, caddr(cm(lcget(&W->m[i], l), X[i + (size_t) j * N]), M->Lx[i + (size_t) j * N] * M->yb[i]));
         if (lin) { cdouble s = DZERO; for (int i = 0; i < N; i++) s = cadd(s, cm(sb[i], X[i + (size_t) j * N])); acc = cadd(acc, cm(t, s)); }
-        w[j] = v[j] = acc;
+        w[j] = acc;
     }
-    for (int k = 0; k < r; k++) {
-        if (k > 0) {
-            for (int j = 0; j < r; j++) { acc = cm(C[k], w[j]); for (int i = 0; i < r; i++) acc = cadd(acc, cm(H[i + (size_t) j * r], v[i])); u[j] = acc; }
-            for (int j = 0; j < r; j++) v[j] = u[j];
-        }
-        acc = DZERO; for (int j = 0; j < r; j++) acc = cadd(acc, cscale(M->Dv[j], cm(w[j], v[j])));
-        W->Nc[k + (size_t) l * imax(r, 1)] = acc;
-    }
+    if (r > 1 && W->up && tree_deflate(W, M, l)) return;
+    for (int j = 0; j < r; j++) v[j] = cscale(M->Dv[j], w[j]);
+    memcpy(W->cd, W->C + (size_t) l * (r + 1), (size_t) (r + 1) * sizeof(cdouble));
+    adjform(W->Nc + (size_t) l * imax(r, 1), W, 0, r, v, w);
 }
 /* the closing linear algebra of lane l with row exchanges: log D_V = int c + log W + log det M_0, M_0 = I - 2 (t B - b_1/2 E_11)
  * Sigma, and the coefficients of det(I - s H), H = 2 Dv L' Sigma M_0^{-1} L */
@@ -624,16 +702,19 @@ static int tree_eval(det_twork *W, const det_tree *T, double tm)
     W->K = 0;
     for (int k = 0; k < T->nr; k++) if (tree_select(W, T, T->roots[k], tm, T->rootj[k])) return 1;
     int K = W->K;
-    /* backward: u(a) = M^{-1} u(b), M^{-1} = [M22 -M12; -M21 M11]; the terminal value of det_step_sweeps */
+    /* backward: u(a) = M^{-1} u(b), M^{-1} = [M22 -M12; -M21 M11]; the terminal value: that of det_step_sweeps;
+     * above the unit root one that vanishes with t, like |t|/c (with the other one W grows like e^c where D_V is e^{-c} + |t|
+     * e^c/(2 c^2), so that det M_0 lost the digits of e^{2c}, 1e-7 at c = 10; with none the covariances grow like e^{2c}) */
     LANES {
-        lcset(&W->b1, l, cm(CPX(-1, -0.5), caddr(csq(CPX(cn * cn, -2 * tau[l])), cn)));
+        double at = 2 * fabs(tau[l]);
+        lcset(&W->b1, l, cn > 0 ? cscale(at / (cn + sqrt(cn * cn + at)), CPX(-1, -0.5)) : cm(CPX(-1, -0.5), caddr(csq(CPX(cn * cn, -2 * tau[l])), cn)));
         u.re[l] = 1; u.im[l] = 0; v.re[l] = W->b1.re[l]; v.im[l] = W->b1.im[l]; as[l] = 0;
     }
     for (int k = K - 1; k >= 0; k--) {
         int nd = W->blk[k], d = W->dg[k] = imin(T->deg[nd], tree_deg(2 * tm * T->Vh[nd])); const double *E = T->E + T->off[nd]; det_lc *Mk = W->M4 + 4 * (size_t) k;
         tree_poly(&Mk[0], E, st, d, tau, x); tree_poly(&Mk[1], E + 1, st, d, tau, x); tree_poly(&Mk[2], E + ld, st, d, tau, x); tree_poly(&Mk[3], E + ld + 1, st, d, tau, x);
         lc_lin2(&a, &Mk[3], &u, &Mk[2], &v, -1); lc_lin2(&b, &Mk[0], &v, &Mk[1], &u, -1); u = a; v = b;
-        if (k % 8 == 0) lc_rescale(&u, &v, as, si);     /* (a block grows the vector by e^4 or so: a new scale every eighth) */
+        if (k % 8 == 0) lc_rescale(&u, &v, as, si);     /* (a block grows the vector by e^8 at most: a new scale every eighth) */
         W->ps[2 * (size_t) k] = u; W->ps[2 * (size_t) k + 1] = v; memcpy(W->ls + (size_t) k * TW, as, sizeof as);
     }
     const double *ls0 = W->ls; const det_lc *p0 = W->ps;

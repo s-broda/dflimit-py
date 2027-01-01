@@ -13,8 +13,9 @@ def ltratio_threads(n=None):
     threads on Windows). ``ltratio_threads()`` returns the number of workers; ``ltratio_threads(n)`` sets it.
 
     When the package is imported the number is taken, in this order, from the environment variable
-    ``DFL_NTHREADS``, and otherwise it is the number of processors, capped by the environment variable
-    ``OMP_THREAD_LIMIT`` if that is set.
+    ``DFL_NTHREADS``, and otherwise it is the number of processors (all of them; on Windows at most 64, the
+    largest number the engine can wait for there), capped by the environment variable ``OMP_THREAD_LIMIT`` if that is
+    set.
 
     The engine is called by one Python thread at a time (the calls of other threads wait, without holding the GIL);
     each call uses all the worker threads.

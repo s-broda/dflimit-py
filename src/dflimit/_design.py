@@ -246,7 +246,8 @@ def trend(p):
     """The polynomial trend d(r) = (1, r, ..., r^p).
 
     ``p = -1``: no deterministic terms (case DK), ``p = 0``: an intercept (DU), ``p = 1``: an intercept and a linear
-    trend (DT); higher orders give the regressions with polynomial trends.
+    trend (DT); higher orders give the regressions with polynomial trends. From ``p = 14`` the powers do not resolve
+    their span in double precision, with a ``RuntimeWarning``: use `ltrend`.
 
     Parameters
     ----------

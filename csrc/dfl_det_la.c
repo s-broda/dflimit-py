@@ -324,6 +324,36 @@ int det_topeig(int n, void (*apply)(int nb, const double *X, double *Y, void *ct
     return 0;
 }
 
+/* the singular value decomposition of the m x n matrix A (column-major) by one-sided Jacobi rotations, which keep the small
+ * singular values to the rounding of the largest: s (n, descending; zero to rounding beyond the rank), V (n x n), and A overwritten
+ * by U diag(s) */
+void det_svd(int m, int n, double *A, double *s, double *V)
+{
+    for (int i = 0; i < n * n; i++) V[i] = 0;
+    for (int i = 0; i < n; i++) V[i + (size_t) i * n] = 1;
+    for (int sweep = 0, rot = 1; sweep < 60 && rot; sweep++) {
+        rot = 0;
+        for (int p = 0; p < n - 1; p++) for (int q = p + 1; q < n; q++) {
+            double *x = A + (size_t) p * m, *y = A + (size_t) q * m, a = 0, b = 0, c = 0;
+            for (int i = 0; i < m; i++) { a += x[i] * x[i]; b += y[i] * y[i]; c += x[i] * y[i]; }
+            if (!(fabs(c) > 1e-16 * sqrt(a) * sqrt(b))) continue;
+            double z = (b - a) / (2 * c), t = (z >= 0 ? 1 : -1) / (fabs(z) + sqrt(1 + z * z)), cs = 1 / sqrt(1 + t * t), sn = cs * t;
+            if (fabs(c) > 1e-15 * sqrt(a) * sqrt(b)) rot = 1;
+            for (int i = 0; i < m; i++) { double u = x[i], v = y[i]; x[i] = cs * u - sn * v; y[i] = sn * u + cs * v; }
+            x = V + (size_t) p * n; y = V + (size_t) q * n;
+            for (int i = 0; i < n; i++) { double u = x[i], v = y[i]; x[i] = cs * u - sn * v; y[i] = sn * u + cs * v; }
+        }
+    }
+    for (int j = 0; j < n; j++) { double a = 0; for (int i = 0; i < m; i++) a += A[i + (size_t) j * m] * A[i + (size_t) j * m]; s[j] = sqrt(a); }
+    for (int j = 0; j < n - 1; j++) {
+        int k = j; for (int i = j + 1; i < n; i++) if (s[i] > s[k]) k = i;
+        if (k == j) continue;
+        double u = s[j]; s[j] = s[k]; s[k] = u;
+        for (int i = 0; i < m; i++) { u = A[i + (size_t) j * m]; A[i + (size_t) j * m] = A[i + (size_t) k * m]; A[i + (size_t) k * m] = u; }
+        for (int i = 0; i < n; i++) { u = V[i + (size_t) j * n]; V[i + (size_t) j * n] = V[i + (size_t) k * n]; V[i + (size_t) k * n] = u; }
+    }
+}
+
 /* Householder QR with column pivoting (the largest remaining column norm first) */
 void det_qrp(int n, int k, double *A, int *perm, double *rdiag)
 {

@@ -18,8 +18,8 @@
 #include "dfl_par_batch.h"
 
 /* the parts of the fast route in use (par_fast_set; all by default, 0: the engine of before December 2026, a check): the
- * transforms at the grid's nodes by merged blocks (dfl_det_tree.c), the table's values by batches (dfl_par_batch.c), and
- * the values from the finished table by yfast */
+ * transforms at the grid's nodes by merged blocks (dfl_det_tree.c), the table's values by batches (dfl_par_batch.c),
+ * the values from the finished table by yfast, and the turning side and the peak by whole panels (dfl_par_nodes.h) */
 static int FAST = PAR_FAST_ALL;
 void par_fast_set(int parts) { FAST = parts < 0 ? PAR_FAST_ALL : parts; }
 int par_fast_get(void) { return FAST; }
@@ -391,7 +391,7 @@ static void par_init(void)
             for (int i = 0; i < mt; i++) for (int j = 0; j < n; j++) UMB[q][i + (size_t) j * mt] = U[(size_t) i * n + j];
             free(M); free(U);
         }
-        par_batch_init(GX, GW, &PLR[0][0], &PLI[0][0]);
+        par_batch_bary(BARYG); par_batch_init(GX, GW, &PLR[0][0], &PLI[0][0]);
         YNS[0] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 1, 0, 10);
         YNS[1] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 2, 2, 16);
         YNS[2] = ynodes(NHALF, 10, 20, -24, 16, 8, -13, 3, 6, 24);
@@ -453,6 +453,7 @@ static void filonK(cdouble *K, double *j, double a)
 
 /* ------------------------------------------------------------------ the law (PQ2) ---------------------------------- */
 typedef struct par_bdata par_bdata;
+struct ndata; static void ndata_free(struct ndata *D);
 static void bdata_free(par_bdata *B);
 typedef struct {
     int sg, turn;
@@ -467,6 +468,7 @@ typedef struct {
     double lb;                        /* the break (turnbreak): A = 0 at and above, S and A jump there (INFINITY: none) */
     struct yrent *yr; int nyr, capyr; /* the rules in y for S of the turning side (srule2), by bucket of kappa and length */
     par_bdata *bd;                    /* the grid's data for the batches (bdata), made with the first of them */
+    struct ndata *nd;                 /* the grid's data for the panels of sixteen nodes (dfl_par_nodes.h: the turning side, the peak above the unit root) */
 } par_tab;
 struct yrent { int j, nh, jk, own; const par_yn *Y; };
 struct par_law {
@@ -2096,6 +2098,22 @@ int par_psibatch(par_law *Q, int n, const double *L, int sg, cdouble *v, cdouble
     return 0;
 }
 
+#include "dfl_par_nodes.h"
+int par_npsid(par_law *Q, double L, int sg, cdouble *v, cdouble *d)
+{
+    int turn = sg * Q->c0 > 0; if (!turn && batchable(Q)) return 1;
+    ndata *D = ndata_new(Q); if (!D) return 1;
+    nwork *T = nwork_new(Q, D);
+    if (turn) npsid_ray(T, Q, D, L, sg, L < tabof(Q, sg)->lb, v, d); else npsid(T, Q, D, L, sg, v, d);
+    nwork_free(T); ndata_free(D);
+    return 0;
+}
+double par_break2(const par_law *Q, int sg, int by)
+{
+    if (!by) return turnbreak(Q, sg);
+    ndata *D = ndata_new(Q); double L = nturnbreak(Q, D, sg); ndata_free(D); return L;
+}
+
 /* ------------------------------------------------------------------ the lazy table in L --------------------------- */
 static par_tab *tab_new(int sg, int turn, double lb)
 {
@@ -2109,13 +2127,16 @@ static void tab_free(par_tab *T)
     free(T->lo.v); free(T->w.v); free(T->sc.v); free(T->off.v); free(T->mt.v);
     cvec_free(&T->V); cvec_free(&T->Dv); cvec_free(&T->VA); cvec_free(&T->DA); cvec_free(&T->VB);
     for (int i = 0; i < T->nyr; i++) if (T->yr[i].own) yn_free((par_yn *) T->yr[i].Y);
-    free(T->yr); bdata_free(T->bd);
+    free(T->yr); bdata_free(T->bd); ndata_free(T->nd);
     free(T);
 }
 static par_tab *tabof(par_law *Q, int sg)
 {
     int i = sg > 0 ? 0 : 1;
-    if (!Q->tabs[i]) { int turn = sg * Q->c0 > 0; Q->tabs[i] = tab_new(sg, turn, turn ? turnbreak(Q, sg) : INFINITY); }
+    if (!Q->tabs[i]) {
+        int turn = sg * Q->c0 > 0; ndata *D = (FAST & PAR_FAST_NODES) && (turn || !batchable(Q)) ? ndata_new(Q) : NULL;
+        Q->tabs[i] = tab_new(sg, turn, !turn ? INFINITY : D ? nturnbreak(Q, D, sg) : turnbreak(Q, sg)); Q->tabs[i]->nd = D;
+    }
     return Q->tabs[i];
 }
 /* the Chebyshev coefficients of the derivative (on [-1, 1]) (chebder) */
@@ -2138,15 +2159,17 @@ static void sval(const par_slaw *S, int sg, double L, cdouble *v, cdouble *d);
  * split where the leaf lies below the break (also at its upper end, the break itself) (leafval) */
 static void bb_body(int ch, void *v)
 {
-    bb_ctx *b = v; pwork *W = pwork_new(b->Q);
+    bb_ctx *b = v; const ndata *D = b->S ? NULL : b->T->nd; pwork *W = D ? NULL : pwork_new(b->Q); nwork *N = D ? nwork_new(b->Q, D) : NULL;
     for (int q = ch; q < b->N; q += b->nch) {
         int i = b->ti[q], k = b->tk[q]; const pendrec *pr = &b->pend[i];
         double L = pr->lo + pr->w * (CCX[k] + 1) / 2;
         if (b->S) sval(b->S, b->sg, L, &b->vs[33 * i + k], &b->ds[33 * i + k]);   /* (a shifted table: sbuild!) */
+        else if (D && b->T->turn) npsid_ray(N, b->Q, D, L, b->sg, pr->lo + pr->w <= b->T->lb * (1 + 1e-14) + 1e-12, &b->vs[33 * i + k], &b->ds[33 * i + k]);
+        else if (D) npsid(N, b->Q, D, L, b->sg, &b->vs[33 * i + k], &b->ds[33 * i + k]);
         else if (b->T->turn) psid_ray(b->Q, L, b->sg, W, pr->lo + pr->w <= b->T->lb * (1 + 1e-14) + 1e-12, &b->vs[33 * i + k], &b->ds[33 * i + k]);
         else psid(b->Q, L, b->sg, W, &b->vs[33 * i + k], &b->ds[33 * i + k]);
     }
-    pwork_free(W);
+    pwork_free(W); nwork_free(N);
 }
 static void coeffs(const double *M, int n, const cdouble *vals, const int *sel, cdouble *out)
 {
@@ -3193,9 +3216,9 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
     Q->cminv = cmin;
     /* the model: the volatility model (several regimes) or the engine's model with its start */
     double cc = c;
-    /* the merged blocks for every law with regimes and for one regime with c <= 0; the closed form of one regime otherwise (c > 0, trend
-     * functions of degree above 7 or more than 12 functions, GLS detrending with a fixed start in the denominator) (blockmodel; the
-     * one circle of before for a fixed start's numerator, a test switch, is the route without them) */
+    /* the merged blocks for every law, one regime (cut into pieces like any other) or many, with every start and detrending; without
+     * PAR_FAST_BLOCKS the closed form of one regime, a check (blockmodel; the one circle of before for a fixed start's numerator, a test
+     * switch, is the route without them) */
     int blocks = (FAST & PAR_FAST_BLOCKS) && !(a->start == DFL_START_FIXED && a->gamma0 != 0 && !NCIRC);
     if (a->vol) {
         dfl_det_opts o; dfl_det_defaults(&o);
@@ -3204,7 +3227,7 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
         if (det_vol_args("dist_cdf", D, c, &o, 0, blocks ? 3 : 1, &Q->VM, &c1, err, errlen)) { par_law_free(Q); return 1; }
         if (!Q->VM) cc = c1;
     }
-    if (blocks && !Q->VM && cc <= 0) {               /* (one regime: its steps are cut into pieces like any others) */
+    if (blocks && !Q->VM) {
         if (det_tree_model(D, NULL, &cc, a->start, a->gamma0, a->gls, &Q->VM, err, errlen)) { par_law_free(Q); return 1; }
         if (Q->VM) Q->one = 1;
     }
@@ -3212,7 +3235,7 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
         if (!(Q->P = det_prep_cached(D, a->gls, err, errlen))) { par_law_free(Q); return 1; }
         if (det_model_make(Q->P, a->start, a->gamma0, &Q->Mo, err, errlen)) { par_law_free(Q); return 1; }
         Q->hasMo = 1; Q->r = Q->Mo.r; Q->cc = cc;
-    } else { Q->r = Q->VM->r; Q->cc = 0.0; }
+    } else { Q->r = Q->VM->r; Q->cc = Q->one ? cc : 0.0; }
     Q->rr = imax(Q->r, 1);
     int fixed = law_fixed(Q);
     const det_model *Mi = law_mo(Q);
@@ -3276,7 +3299,7 @@ int par_law_build(const dfl_design *D, double c, const par_args_t *a, par_law **
     else if (!gbad && fixed) nhstart(Q, ncv, cv, g1);
     blocks_free(Q);
     if (gbad) { par_law_free(Q); return 1; }
-    Q->cpk = Q->VM ? 0.0 : dmax(cc, 0.0);            /* (one regime by the merged blocks: c <= 0) */
+    Q->cpk = Q->VM && !Q->one ? 0.0 : dmax(cc, 0.0);
     if (peakroots(Q)) { par_law_free(Q); snprintf(err, errlen, "out of memory"); return 1; }
     Q->zm = fixed && Q->taum == 0 ? 1.0 : sqrt(Q->taum);
     Q->gmax = imax(gsub, Q->gmax);

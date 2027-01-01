@@ -341,32 +341,36 @@ int dfl_design_from_matrix(int n, int K0, const double *X, int nb0, const int *T
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */
-/* the Gram matrix of the columns of the np blocks F ((deg + 1) x n each) */
+/* the matrix S (np (deg + 1) x n) with S'S = int F'F: the values of the columns of the np blocks F ((deg + 1) x n each) at deg + 1
+ * Gauss-Legendre nodes on every piece times the root of the weight, which are the coefficients of the columns in an orthonormal
+ * polynomial basis on the piece up to a rotation.  Its singular values are those of the functions, where the Gram matrix has
+ * their squares (av = 1: the sums of the absolute values of the terms, for the rounding of the values) (nodal of DFDet.jl) */
+static double *nodal(int np, int deg, int n, const double *F, const double *br, int loc, int av)
+{
+    int m = deg + 1; const double *w, *z = det_gl(m, &w);
+    double *S = malloc((size_t) m * np * imax(n, 1) * sizeof(double));
+    for (int j = 0; j < np; j++) for (int q = 0; q < m; q++) {
+        double L = br[j + 1] - br[j], r = loc ? L * z[q] : br[j] + L * z[q], sw = sqrt(L * w[q]);
+        for (int i = 0; i < n; i++) {
+            const double *c = F + ((size_t) j * n + i) * m; double v = 0;
+            for (int k = m - 1; k >= 0; k--) v = v * r + (av ? fabs(c[k]) : c[k]);
+            S[(size_t) j * m + q + (size_t) i * m * np] = sw * v;
+        }
+    }
+    return S;
+}
+/* the Gram matrix of the columns of the np blocks F ((deg + 1) x n each): S'S with S of nodal, exact for the products (on the
+ * values: the sum of the products of the monomial coefficients cancels quadratically at high degree) */
 void det_gram(int np, int deg, int n, const double *F, const double *br, int loc, double *G)
 {
-    for (int i = 0; i < n * n; i++) G[i] = 0;
     if (n == 0) return;
-    if (loc) {
-        /* local coefficients: Gauss-Legendre with deg + 2 nodes per piece (exact for the products), on the values */
-        const double *w, *z = det_gl(deg + 2, &w);
-        int nq = deg + 2;
-        double *V = malloc((size_t) nq * n * sizeof(double));
-        for (int j = 0; j < np; j++) {
-            double L = br[j + 1] - br[j];
-            for (int q = 0; q < nq; q++) for (int a = 0; a < n; a++) V[q + (size_t) a * nq] = evalpoly(L * z[q], F + ((size_t) j * n + a) * (deg + 1), deg + 1);
-            for (int a = 0; a < n; a++) for (int b = 0; b < n; b++) {
-                double s = 0; for (int q = 0; q < nq; q++) s += V[q + (size_t) a * nq] * (V[q + (size_t) b * nq] * (L * w[q]));
-                G[a + b * n] += s;
-            }
-        }
-        free(V);
-        for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) { double m = (G[a + b * n] + G[b + a * n]) / 2; G[a + b * n] = G[b + a * n] = m; }
-        return;
+    int M = np * (deg + 1); double *S = nodal(np, deg, n, F, br, loc, 0);
+    for (int a = 0; a < n; a++) for (int b = 0; b <= a; b++) {
+        double s = 0; const double *x = S + (size_t) a * M, *y = S + (size_t) b * M;
+        for (int q = 0; q < M; q++) s += x[q] * y[q];
+        G[a + b * n] = G[b + a * n] = s;
     }
-    for (int j = 0; j < np; j++) for (int a = 0; a < n; a++) for (int b = 0; b < n; b++) for (int k = 0; k <= deg; k++) for (int l = 0; l <= deg; l++) {
-        const double *Fa = F + ((size_t) j * n + a) * (deg + 1), *Fb = F + ((size_t) j * n + b) * (deg + 1);
-        G[a + b * n] += Fa[k] * Fb[l] * (pow(br[j + 1], k + l + 1) - pow(br[j], k + l + 1)) / (k + l + 1);
-    }
+    free(S);
 }
 /* the derivative of the coefficient columns (rows: powers), the last row zero */
 static void dcoef(int deg, int n, const double *C, double *Dm)
@@ -384,9 +388,9 @@ static void dcoef(int deg, int n, const double *C, double *Dm)
  * statistic by about its relative size; under GLS detrending the limit drops a trend function that jumps, however little,
  * and a jump that small is one the sample does not see.  The points into jl (and the jumps, n each, into Dl); returns
  * their number */
-static int jumps(const dfl_design *D, int n, const double *Cs, double *jl, double *Dl)
+static double *jumptol(const dfl_design *D, int n, const double *Cs)
 {
-    int nj = 0, d1 = D->deg + 1;
+    int d1 = D->deg + 1;
     double *tol = malloc(imax(n, 1) * sizeof(double));
     for (int i = 0; i < n; i++) {
         double lo = INFINITY, hi = -INFINITY;
@@ -396,6 +400,12 @@ static int jumps(const dfl_design *D, int n, const double *Cs, double *jl, doubl
         }
         tol[i] = dmax(DFL_JUMP_ABS * dmax(1.0, dmax(fabs(lo), fabs(hi))), DFL_JUMP_TOL * (hi - lo));
     }
+    return tol;
+}
+static int jumps(const dfl_design *D, int n, const double *Cs, double *jl, double *Dl)
+{
+    int nj = 0, d1 = D->deg + 1;
+    double *tol = jumptol(D, n, Cs);
     for (int j = 0; j < D->np - 1; j++) {
         double lam = D->br[j + 1], *dl = Dl ? Dl + (size_t) nj * n : NULL;
         int is = 0;
@@ -413,31 +423,153 @@ int dfl_design_jumps(const dfl_design *D, double *lam)
 {
     return D->K > 0 ? jumps(D, D->K, D->C, lam, NULL) : 0;
 }
-/* the orthonormal basis of the span of the columns of the blocks F (np blocks of (deg + 1) x nF): p, g (np blocks of
- * (deg + 1) x p) and Phi (nF x p, F = Phi g on the span) */
-int det_ortho_basis(const dfl_design *D, int nF, const double *F, int *pp, double **gout, double **Phiout)
+/* ---- the span of a design: singular values of the coefficients, not eigenvalues of the Gram matrix ---- */
+/* a component of the derivatives below this times their size is left out of the basis g (det_ortho_basis): the law moves by
+ * about as much */
+#define SPAN_TOL 1e-10
+/* (spanbasis: the singular value decomposition of nodal, every block scaled to size one) */
+int det_ortho_basis(const dfl_design *D, int k, int nb, const double *F, int *pp, double **gout, double **Phiout)
 {
-    int d1 = D->deg + 1, np = D->np;
-    double *Gf = malloc((size_t) nF * nF * sizeof(double)), *w = malloc(nF * sizeof(double)), *V = malloc((size_t) nF * nF * sizeof(double));
-    det_gram(np, D->deg, nF, F, D->br, D->loc, Gf);
-    det_symeig(nF, Gf, w, V);
-    double mx = -INFINITY; for (int i = 0; i < nF; i++) mx = dmax(mx, w[i]);
-    int p = 0; for (int i = 0; i < nF; i++) if (w[i] > 1e-11 * mx) p++;
-    double *g = calloc((size_t) np * d1 * imax(p, 1), sizeof(double)), *Phi = calloc((size_t) nF * imax(p, 1), sizeof(double));
-    int k = 0;
-    for (int i = 0; i < nF; i++) {
-        if (!(w[i] > 1e-11 * mx)) continue;
-        double sl = sqrt(w[i]);
-        for (int a = 0; a < nF; a++) Phi[a + (size_t) k * nF] = V[a + (size_t) i * nF] * sl;
-        for (int j = 0; j < np; j++) for (int r = 0; r < d1; r++) {
-            double s = 0; for (int a = 0; a < nF; a++) s += F[((size_t) j * nF + a) * d1 + r] * V[a + (size_t) i * nF];
-            g[((size_t) j * p + k) * d1 + r] = s / sl;
-        }
-        k++;
+    int d1 = D->deg + 1, np = D->np, n = k * nb, M = np * d1, p = 0;
+    double *S = nodal(np, D->deg, n, F, D->br, D->loc, 0), *s = malloc(n * sizeof(double)), *V = malloc((size_t) n * n * sizeof(double)), *sc = malloc(nb * sizeof(double));
+    for (int b = 0; b < nb; b++) {
+        double mx = 0;
+        for (int i = b * k; i < (b + 1) * k; i++) { double a = 0; for (int q = 0; q < M; q++) a += S[q + (size_t) i * M] * S[q + (size_t) i * M]; mx = dmax(mx, a); }
+        sc[b] = mx > 0 ? sqrt(mx) : 1.0;
+        for (size_t i = (size_t) b * k * M; i < (size_t) (b + 1) * k * M; i++) S[i] /= sc[b];
     }
-    free(Gf); free(w); free(V);
+    det_svd(M, n, S, s, V);
+    while (p < n && s[p] > SPAN_TOL * s[0]) p++;
+    double *g = calloc((size_t) np * d1 * imax(p, 1), sizeof(double)), *Phi = calloc((size_t) n * imax(p, 1), sizeof(double));
+    for (int l = 0; l < p; l++) {
+        for (int a = 0; a < n; a++) Phi[a + (size_t) l * n] = sc[a / k] * V[a + (size_t) l * n] * s[l];
+        for (int j = 0; j < np; j++) for (int r = 0; r < d1; r++) {
+            double x = 0; for (int a = 0; a < n; a++) x += F[((size_t) j * n + a) * d1 + r] / sc[a / k] * V[a + (size_t) l * n];
+            g[((size_t) j * p + l) * d1 + r] = x / s[l];
+        }
+    }
+    free(S); free(s); free(V); free(sc);
     *pp = p; *gout = g; *Phiout = Phi;
     return 0;
+}
+/* the condition of the trend functions (each scaled to norm one) from which det_resolved changes the basis, and the largest sum of the
+ * absolute values of the terms of an orthonormal function on a piece, relative to its size, before the piece is cut */
+#define RESOLVE_COND 1e3
+#define RESOLVE_AMP 1e4
+/* a smallest singular value within this factor of the rounding is warned of */
+#define RESOLVE_WARN 1e4
+static double *jumptol(const dfl_design *D, int n, const double *Cs);
+/* the polynomials sqrt(2k + 1) P_k(x), k < m, orthonormal on [0, 1] with x = 2r - 1 */
+static void leg_on(int m, double x, double *P)
+{
+    P[0] = 1; if (m > 1) P[1] = x;
+    for (int k = 1; k + 1 < m; k++) P[k + 1] = ((2 * k + 1) * x * P[k] - k * P[k - 1]) / (k + 1);
+    for (int k = 0; k < m; k++) P[k] *= sqrt(2.0 * k + 1);
+}
+/* D itself where its trend functions are well conditioned; else a design with the same span whose trend functions are orthonormal,
+ * in local coefficients on pieces short enough that their terms do not cancel.  The limit depends on the span alone, and what is
+ * computed from a design in an ill-conditioned basis loses the condition's digits (monomials: 4e3 at degree 5, 1e9 at degree 12).
+ * The basis comes from the singular values of the coefficients (nodal), so that the condition enters once; in the monomials of a
+ * polynomial trend on one piece it does not enter at all, the orthonormal functions being those of all polynomials.  A direction
+ * is dropped when its singular value is zero to rounding, a linear dependence.  When the smallest one kept is not far above that,
+ * the span is not resolved in double precision, with a warning.  (Until December 2026 the rank was decided by the eigenvalues of
+ * the Gram matrix, the squares, and trend(8) lost a direction without a warning: F off by 0.13 at c = 0, x = -4.) */
+int det_resolved(const dfl_design *D, dfl_design *R)
+{
+    *R = *D;
+    int K = D->K, np = D->np, m = D->deg + 1, M = np * m, no = 0, r = 0, own = 0;
+    if (K == 0) return 0;
+    double *S = nodal(np, D->deg, K, D->C, D->br, D->loc, 0), *A = nodal(np, D->deg, K, D->C, D->br, D->loc, 1), *nr = malloc(K * sizeof(double)),
+           *s = calloc(K, sizeof(double)), *V = malloc((size_t) K * K * sizeof(double)), am = 0, nmx = 0, nmn = INFINITY;
+    int *ok = malloc(K * sizeof(int));
+    for (int i = 0; i < K; i++) {
+        double a = 0, b = 0; for (int q = 0; q < M; q++) { a += S[q + (size_t) i * M] * S[q + (size_t) i * M]; b += A[q + (size_t) i * M] * A[q + (size_t) i * M]; }
+        nr[i] = sqrt(a); nmx = dmax(nmx, nr[i]); nmn = dmin(nmn, nr[i]);
+        if (!(nr[i] > 0)) continue;
+        am = dmax(am, sqrt(b) / nr[i]);
+        for (int q = 0; q < M; q++) S[q + (size_t) no * M] = S[q + (size_t) i * M] / nr[i];
+        ok[no++] = i;
+    }
+    det_svd(M, no, S, s, V);                          /* (S: U diag(s)) */
+    /* the rounding of the functions' values: of the sums of their terms, and for coefficients made from values (fdesign) by how
+     * the pieces meet */
+    double nu = 2.220446049250313e-16 * dmax(imax(M, no), am);
+    if (D->loc) {
+        double *jt = jumptol(D, K, D->C);
+        for (int j = 0; j < np - 1; j++) for (int a = 0; a < no; a++) {
+            int i = ok[a]; double x = fabs(evalpoly(D->br[j + 1] - D->br[j], dcol(D, j, i), m) - dcol(D, j + 1, i)[0]);
+            if (x <= jt[i]) nu = dmax(nu, dmin(x / nr[i], 1e-9));
+        }
+        free(jt);
+    }
+    double tol = 8 * nu * s[0];
+    for (int i = 0; i < no; i++) r += s[i] > tol;
+    if (r == K && s[r - 1] * RESOLVE_COND > s[0] && (D->loc || am <= RESOLVE_AMP)) {
+        /* (a trend function 1e3 times as large as another: in units of their norms) */
+        if (!(nmx <= RESOLVE_COND * nmn)) {
+            own = 1; dfl_design_copy(D, R);
+            for (int j = 0; j < np; j++) for (int i = 0; i < K; i++) for (int k = 0; k < m; k++) R->C[((size_t) j * K + i) * m + k] /= nr[i];
+        }
+        free(S); free(A); free(nr); free(s); free(V); free(ok);
+        return own;
+    }
+    if (r > 0 && s[r - 1] < RESOLVE_WARN * tol)
+        det_warn("the trend functions of the design are nearly linearly dependent as they are written (smallest singular value %.2g of the largest, rounding %.2g): their span, "
+                 "on which alone the distribution depends, is not resolved in double precision, and the values can be of another span. Write the same span in an orthogonal basis: "
+                 "ltrend(p) for a polynomial trend of order p, orthogonal polynomials in fdesign otherwise", s[r - 1] / s[0], tol / s[0]);
+    own = 1; R->K = r; R->loc = 1;
+    if (D->loc) {
+        /* local coefficients already (fdesign: pieces that are short enough): the combinations of the columns */
+        R->br = malloc((np + 1) * sizeof(double)); memcpy(R->br, D->br, (np + 1) * sizeof(double));
+        R->C = calloc((size_t) imax(M * r, 1), sizeof(double));
+        for (int j = 0; j < np; j++) for (int l = 0; l < r; l++) for (int k = 0; k < m; k++) {
+            double x = 0; for (int a = 0; a < no; a++) x += dcol(D, j, ok[a])[k] / nr[ok[a]] * V[a + (size_t) l * no];
+            R->C[((size_t) j * r + l) * m + k] = x / s[l];
+        }
+    } else {
+        /* the orthonormal functions: values at the nodes -> Legendre coefficients on the piece -> monomials on its parts */
+        const double *w, *z = det_gl(m, &w);
+        double *Lz = malloc((size_t) m * m * sizeof(double)), *T = calloc((size_t) m * m, sizeof(double)), *c = malloc((size_t) m * imax(r, 1) * sizeof(double)),
+               *P = malloc(m * sizeof(double)), *Vp = malloc(m * sizeof(double)), *Mp = malloc(m * sizeof(double));
+        double *br = malloc(((size_t) np * m + 1) * sizeof(double)), *C = malloc((size_t) np * m * m * imax(r, 1) * sizeof(double)); int nn = 0;
+        for (int q = 0; q < m; q++) leg_on(m, 2 * z[q] - 1, Lz + (size_t) q * m);
+        /* sqrt(2l + 1) P_l(2r - 1) = sum_k (-1)^(l+k) C(l,k) C(l+k,k) r^k */
+        for (int l = 0; l < m; l++) { double t = l & 1 ? -1.0 : 1.0; for (int k = 0; k <= l; k++) { T[k + (size_t) l * m] = sqrt(2.0 * l + 1) * t; t *= -((double) (l - k) * (l + k + 1)) / ((double) (k + 1) * (k + 1)); } }
+        for (int j = 0; j < np; j++) {
+            double a = D->br[j], L = D->br[j + 1] - a;
+            for (int i = 0; i < r; i++) for (int k = 0; k < m; k++) {
+                double x = 0; for (int q = 0; q < m; q++) x += Lz[k + (size_t) q * m] * sqrt(w[q]) * (S[(size_t) j * m + q + (size_t) i * M] / s[i]);
+                c[k + (size_t) i * m] = x / sqrt(L);
+            }
+            for (int n = 1; n <= m; n++) {
+                double amp = 0;
+                for (int q = 0; q < n; q++) {
+                    double *Cq = C + (size_t) (nn + q) * m * r, mx = 0;
+                    /* the function's values at the part's nodes, its Legendre coefficients there and the powers of (r - left end)/h */
+                    for (int i = 0; i < r; i++) {
+                        double *x = Cq + (size_t) i * m, vm = 0, nc = 0;
+                        for (int k = 0; k < m; k++) { leg_on(m, 2 * (q + z[k]) / n - 1, P); double v = 0; for (int l = 0; l < m; l++) v += P[l] * c[l + (size_t) i * m]; Vp[k] = v; vm = dmax(vm, fabs(v)); nc += c[k + (size_t) i * m] * c[k + (size_t) i * m]; }
+                        for (int l = 0; l < m; l++) { double v = 0; for (int k = 0; k < m; k++) v += Lz[l + (size_t) k * m] * (w[k] * Vp[k]); x[l] = v; mx = dmax(mx, fabs(v)); }
+                        V[i] = dmax(vm, dmax(1e-3 * sqrt(nc), 1e-300));      /* (the size on the part; V is not needed any more) */
+                    }
+                    for (int i = 0; i < r; i++) {
+                        double *x = Cq + (size_t) i * m, sa = 0, h = 1;
+                        for (int k = 0; k < m; k++) { double v = 0; for (int l = k; l < m; l++) if (!(fabs(x[l]) < 4 * 2.220446049250313e-16 * mx)) v += T[k + (size_t) l * m] * x[l]; Mp[k] = v; sa += fabs(v); }
+                        amp = dmax(amp, sa / V[i]);
+                        for (int k = 0; k < m; k++) { x[k] = Mp[k] / h; h *= L / n; }
+                    }
+                }
+                if (!(amp <= RESOLVE_AMP) && n < m) continue;
+                for (int q = 0; q < n; q++) br[nn + q] = a + L * q / n;
+                nn += n;
+                break;
+            }
+        }
+        br[nn] = 1.0; R->np = nn; R->br = br; R->C = C;
+        free(Lz); free(T); free(c); free(P); free(Vp); free(Mp);
+    }
+    free(S); free(A); free(nr); free(s); free(V); free(ok);
+    return own;
 }
 /* the eigen-decomposition of the symmetric N x N matrix A with the eigenvalues |.| > 1e-10 max kept: Dv, L, r, rp, rm */
 int det_keep_eig(int N, const double *A, double **Dv, double **L, int *r, int *rp, int *rm)
@@ -500,14 +632,11 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
         memcpy(F + (size_t) j * d1 * 2 * K, D->C + (size_t) j * d1 * K, (size_t) d1 * K * sizeof(double));
         dcoef(D->deg, K, D->C + (size_t) j * d1 * K, F + (size_t) j * d1 * 2 * K + (size_t) d1 * K);
     }
-    double *Gf = malloc((size_t) 4 * K * K * sizeof(double));
-    det_gram(np, D->deg, 2 * K, F, D->br, D->loc, Gf);
     int p; double *g, *Phi;
-    det_ortho_basis(D, 2 * K, F, &p, &g, &Phi);
-    /* Phid = Phi[0:K, :], Phin = Phi[K:2K, :]; G = Gf[0:K, 0:K]; Pm = Phid' G^{-1} (p x K) */
+    det_ortho_basis(D, K, 2, F, &p, &g, &Phi);
+    /* Phid = Phi[0:K, :], Phin = Phi[K:2K, :]; G = int d d'; Pm = Phid' G^{-1} (p x K) */
     double *G = malloc((size_t) K * K * sizeof(double)), *X = malloc((size_t) K * imax(p, 1) * sizeof(double));
-    for (int a = 0; a < K; a++) for (int b = 0; b < K; b++) G[a + b * K] = Gf[a + (size_t) b * 2 * K];
-    for (int a = 0; a < K; a++) for (int k = 0; k < p; k++) X[a + k * K] = Phi[a + (size_t) k * 2 * K];
+    det_gram(np, D->deg, K, D->C, D->br, D->loc, G);
     double gm = 0, dev = 0;
     for (int a = 0; a < K; a++) for (int b = 0; b < K; b++) {
         gm = dmax(gm, fabs(G[a + b * K]));
@@ -516,9 +645,15 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
     }
     if (!(dev < 1e-10 * gm)) {
         snprintf(err, errlen, "prep: basis does not reproduce G");
-        free(F); free(Gf); free(g); free(Phi); free(G); free(X); free(jl); free(Dl); det_prep_free(P); return 1;
+        free(F); free(g); free(Phi); free(G); free(X); free(jl); free(Dl); det_prep_free(P); return 1;
     }
-    det_rsolve(K, G, p, X);                   /* X = G^{-1} Phid; Pm = X' */
+    {   /* X = G^{-1} Phid = V diag(1/s) U' with Phid' = U diag(s) V' (G = Phid Phid', whose condition is the square, is not used); Pm = X' */
+        double *U = malloc((size_t) imax(p, 1) * K * sizeof(double)), *sv = malloc(K * sizeof(double)), *V = malloc((size_t) K * K * sizeof(double));
+        for (int a = 0; a < K; a++) for (int k = 0; k < p; k++) U[k + (size_t) a * p] = Phi[a + (size_t) k * 2 * K];
+        det_svd(p, K, U, sv, V);
+        for (int a = 0; a < K; a++) for (int k = 0; k < p; k++) { double x = 0; for (int i = 0; i < K; i++) x += V[a + (size_t) i * K] * U[k + (size_t) i * p] / (sv[i] * sv[i]); X[a + k * K] = x; }
+        free(U); free(sv); free(V);
+    }
 #define PM(k, a) X[(a) + (k) * K]
     int N = 1 + nj + p;
     P->p = p; P->nj = nj; P->N = N; P->g = g;
@@ -551,7 +686,7 @@ static int prep_ols(const dfl_design *D, det_prep **out, char *err, size_t errle
 #undef PM
     P->A = A; P->B = B; P->b = bv;
     det_keep_eig(N, A, &P->Dv, &P->L, &P->r, &P->rp, &P->rm);
-    free(F); free(Gf); free(Phi); free(G); free(X); free(jl); free(Dl); free(d0); free(dd1); free(Mn); free(Md); free(M);
+    free(F); free(Phi); free(G); free(X); free(jl); free(Dl); free(d0); free(dd1); free(Mn); free(Md); free(M);
     *out = P;
     return 0;
 }
@@ -643,7 +778,7 @@ int det_gls_make(const dfl_design *D, double cbar, det_gls *q, char *err, size_t
     }
     int p = 0; double *g = NULL, *Phi = NULL;
     if (!rc) {
-        det_ortho_basis(D, 2 * k, F, &p, &g, &Phi);
+        det_ortho_basis(D, k, 2, F, &p, &g, &Phi);
         double gm = 0, dev = 0;
         for (int a = 0; a < k; a++) for (int b = 0; b < k; b++) {
             gm = dmax(gm, fabs(Gd[a + b * k]));
@@ -729,7 +864,9 @@ int det_prep_make(const dfl_design *D, double cbar, det_prep **out, char *err, s
     if (D->np < 1 || !D->br || D->K < 0 || D->deg < 0 || (D->K > 0 && !D->C)) { snprintf(err, errlen, "the design is not valid"); return 1; }
     for (int j = 0; j < D->np; j++) if (!(D->br[j + 1] > D->br[j])) { snprintf(err, errlen, "the break points of the design must increase"); return 1; }
     if (D->br[0] != 0 || D->br[D->np] != 1) { snprintf(err, errlen, "the break points of the design must run from 0 to 1"); return 1; }
-    int rc = isnan(cbar) ? prep_ols(D, out, err, errlen) : prep_gls(D, cbar, out, err, errlen);
+    dfl_design R; int own = det_resolved(D, &R);      /* (the limit is that of the span) */
+    int rc = isnan(cbar) ? prep_ols(&R, out, err, errlen) : prep_gls(&R, cbar, out, err, errlen);
+    if (own) dfl_design_free(&R);
     if (!rc) { (*out)->key = det_design_key(D, cbar); (*out)->refs = 1; }
     return rc;
 }

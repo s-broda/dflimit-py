@@ -61,7 +61,7 @@ def test_reference(key):
         assert abs(dist_pdf(D, y, float(c), **kw) / f - 1) < 1e-6
 
 
-@pytest.mark.parametrize("p,c,c0,g0,x", [(-1, 0.5, 0, 40, 26), (1, 3, 2, 20, 9)])
+@pytest.mark.parametrize("p,c,c0,g0,x", [(-1, 1, 0, 50, 26), (1, 3, 2, 20, 9)])
 def test_nan_with_a_warning(p, c, c0, g0, x):
     dflimit.empty_caches()
     for f in (dist_cdf, dist_pdf):
@@ -78,3 +78,11 @@ def test_many_laws():
     D, g = trend(0), [0, 1, 5, 20, 60]
     x = [dist_quantile(D, 0.3, -10, gamma0=v) for v in g]
     np.testing.assert_array_equal(dist_cdf_each(D, x, -10, gamma0=g), [dist_cdf(D, a, -10, gamma0=v) for a, v in zip(x, g)])
+
+
+def test_no_longer_refused():
+    # (at c = 0.5 and gamma0 = 40 the start's factor overflowed, and no longer does)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        v = dist_cdf(trend(-1), 26, 0.5, gamma0=40, shortcuts=False)
+    assert abs(v - 0.43734164136) < 1e-10

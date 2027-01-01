@@ -1,6 +1,6 @@
 /* dfl_threads.c: a parallel loop on a pool of worker threads (pthreads or Windows threads), with a dynamic schedule
  * in chunks of two iterations, as in the Julia engine.  The number of workers defaults to the number of
- * processors; DFL_NTHREADS in the environment overrides it.
+ * processors; DFL_NTHREADS in the environment overrides it.  On Windows there are at most 64 (MAXWORKERS).
  *
  * On Windows a new thread starts with the system's default floating-point control word, not with the caller's
  * (a pthread inherits the caller's).  Under MinGW the elementary functions of the C library (exp, log, pow, ...) run
@@ -32,6 +32,14 @@ double dfl_wtime(void)
 #endif
 }
 
+/* at most 64 workers on Windows, the calling thread among them: WaitForMultipleObjects, with which parfor waits for the others, takes at
+ * most MAXIMUM_WAIT_OBJECTS = 64 handles and returns at once, without waiting, when it is given more */
+#ifdef _WIN32
+#define MAXWORKERS 64
+static int cap(int n) { return n < MAXWORKERS ? n : MAXWORKERS; }
+#else
+static int cap(int n) { return n; }
+#endif
 static volatile int NWORKERS = 0;
 static int default_workers(void)
 {
@@ -45,8 +53,8 @@ static int default_workers(void)
 }
 /* a thread that works alone: the workers of dfl_parlaws, one law each, start no threads of their own */
 static _Thread_local int ALONE = 0;
-int dfl_nworkers(void) { if (ALONE) return 1; int n = dfl_flag(&NWORKERS); if (n == 0) { n = default_workers(); dfl_raise(&NWORKERS, n); } return n; }
-void dfl_set_nworkers(int n) { dfl_raise(&NWORKERS, n > 0 ? n : 1); }
+int dfl_nworkers(void) { if (ALONE) return 1; int n = dfl_flag(&NWORKERS); if (n == 0) { n = cap(default_workers()); dfl_raise(&NWORKERS, n); } return n; }
+void dfl_set_nworkers(int n) { dfl_raise(&NWORKERS, n > 0 ? cap(n) : 1); }
 
 /* the switch of the shortcuts (dfl_par_short.c), for every thread and for the calling thread; the workers of a loop take the
  * calling thread's */

@@ -78,6 +78,9 @@ void dfl_warning_join(const char *msg);
 /* symmetric eigen-decomposition by the cyclic Jacobi method: eigenvalues ascending in w, eigenvectors in the columns of V
  * (V may be NULL); A (n x n) is not changed */
 int det_symeig(int n, const double *A, double *w, double *V);
+/* the singular value decomposition of the m x n matrix A by one-sided Jacobi rotations: s descending (n), V (n x n), A
+ * overwritten by U diag(s) */
+void det_svd(int m, int n, double *A, double *s, double *V);
 /* the null space of the m x n matrix A to the tolerance atol (singular values <= atol, as nullspace(A; atol)): its
  * dimension k, the orthonormal basis in Z (n x k, Z holds n x n) */
 int det_nullspace(int m, int n, const double *A, double atol, double *Z);
@@ -156,7 +159,13 @@ void det_prep_release(det_prep *P);
 /* the helpers of the preparations (dfl_det_design.c) shared with dfl_det_paper2.c */
 det_prep *det_prep_new(const dfl_design *D);
 void det_prep_rank1(det_prep *P, double a11);
-int det_ortho_basis(const dfl_design *D, int nF, const double *F, int *pp, double **gout, double **Phiout);
+/* an orthonormal basis of the span of the functions in the nb blocks of k columns each that F holds side by side (np pieces of
+ * (deg + 1) x nb k): p, g (np blocks of (deg + 1) x p) and Phi (nb k x p, F = Phi g), from the singular values of the
+ * coefficients (spanbasis of DFDet.jl; dfl_det_design.c) */
+int det_ortho_basis(const dfl_design *D, int k, int nb, const double *F, int *pp, double **gout, double **Phiout);
+/* D with trend functions that resolve its span in double precision (resolved of DFDet.jl; dfl_det_design.c): *R is D itself (0
+ * returned) or a design of its own (1, for dfl_design_free) */
+int det_resolved(const dfl_design *D, dfl_design *R);
 int det_keep_eig(int N, const double *A, double **Dv, double **L, int *r, int *rp, int *rm);
 int det_gls_directions(const dfl_design *D, double **Zout);
 void det_delta_blocks(const dfl_design *D, int k, const double *Z, double *Cd, double *Cd1, double *Cd2);
@@ -322,7 +331,7 @@ extern int DET_NYSTROM_M;
  * GLS detrending (NaN: least squares); a reference (det_vol_release), with step = 1 */
 det_vmodel *det_step_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double gls, char *err, size_t errlen);
 /* the same for the merged blocks (dfl_det_tree.c): any number of regimes (v NULL: one, at cr[0]), and a fixed start J(0) = g0 as
- * well (start = 1; g0 and its shift yb set, the numerator without it); *VM NULL without an error where the blocks do not apply */
+ * well (start = 1; g0 and its shift yb set, the numerator without it); *VM NULL with an error */
 int det_tree_model(const dfl_design *D, const dfl_vol *v, const double *cr, int start, double g0, double gls, det_vmodel **VM, char *err, size_t errlen);
 /* the work space of the two sweeps at one t (StepWork): the sub-steps (the steps cut where |theta| h > STEP_HMAX), the
  * backward solution, its scale and the tails T_j at their left ends, the running integrals, the point functionals met by the

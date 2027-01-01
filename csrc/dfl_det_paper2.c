@@ -16,7 +16,7 @@
  *     Q = -cbar (e_1 e_1' + e_0 e_0') - H_x' Psi^{-1} H_x + H_0' Psi_0^+ H_0,
  * the constant having no derivative (hence the pseudo-inverse).  The prepared design has the matrix without the row and column
  * of J(0), that of the zero start, and a zero denominator matrix; Q itself ((N + 1) x (N + 1)) into *Qout where not NULL */
-static int pt_weighted(const dfl_design *D, double cbar, det_prep **out, double **Qout, char *err, size_t errlen)
+static int pt_weighted_(const dfl_design *D, double cbar, det_prep **out, double **Qout, char *err, size_t errlen)
 {
     if (!det_span_has_constant(D, 1e-9)) { snprintf(err, errlen, PT_WEIGHT_MSG "; the design has no intercept"); return 1; }
     det_gls q;
@@ -56,8 +56,14 @@ static int pt_weighted(const dfl_design *D, double cbar, det_prep **out, double 
     *out = P;
     return 0;
 }
+static int pt_weighted(const dfl_design *D, double cbar, det_prep **out, double **Qout, char *err, size_t errlen)
+{
+    dfl_design R; int own = det_resolved(D, &R), rc = pt_weighted_(&R, cbar, out, Qout, err, errlen);      /* (the limit is that of the span) */
+    if (own) dfl_design_free(&R);
+    return rc;
+}
 /* prep_pt: Q = cbar^2 V_g + ell' A ell with A = C - cbar^2 B_g (with D->first = 2: pt_weighted) */
-static int prep_pt(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
+static int prep_pt_(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
 {
     if (!(cbar < 0 && isfinite(cbar))) { snprintf(err, errlen, "the point-optimal statistic needs cbar < 0 (a finite number)"); return 1; }
     if (D->first == 2) return pt_weighted(D, cbar, out, NULL, err, errlen);
@@ -87,7 +93,7 @@ static int prep_pt(const dfl_design *D, double cbar, det_prep **out, char *err, 
         memcpy(F + (size_t) j * d1 * 2 * k + (size_t) d1 * k, Cd2 + (size_t) j * d1 * k, (size_t) d1 * k * sizeof(double));
     }
     int p; double *g, *Phi;
-    det_ortho_basis(D, 2 * k, F, &p, &g, &Phi);
+    det_ortho_basis(D, k, 2, F, &p, &g, &Phi);
     int N = 1 + nj + p, iz = 1 + nj;
     double *H = calloc((size_t) k * N, sizeof(double)), *H0 = calloc((size_t) k * N, sizeof(double));
     for (int a = 0; a < k; a++) {
@@ -126,6 +132,12 @@ static int prep_pt(const dfl_design *D, double cbar, det_prep **out, char *err, 
     if (rc) { det_prep_free(P); return 1; }
     *out = P;
     return 0;
+}
+static int prep_pt(const dfl_design *D, double cbar, det_prep **out, char *err, size_t errlen)
+{
+    dfl_design R; int own = det_resolved(D, &R), rc = prep_pt_(&R, cbar, out, err, errlen);      /* (the limit is that of the span) */
+    if (own) dfl_design_free(&R);
+    return rc;
 }
 
 /* the characteristic function of Q under c on the grid of the Gil-Pelaez rule (qgrid): E exp(iuQ) = e^{iu/2} M(iu, iu cbar^2) */
@@ -459,7 +471,7 @@ int dfl_det_pt_envelope(const dfl_design *D, int n, const double *cs, double lev
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* prep_lm: the denominator V = int Sbar^2 of the LM statistic; |a1| (J_0(1) = a1' ell) into *a1norm */
-int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, size_t errlen)
+static int det_prep_lm_(const dfl_design *D, det_prep **out, double *a1norm, char *err, size_t errlen)
 {
     int np = D->np, d1 = D->deg + 1;
     dfl_design Dz = *D; Dz.first = 0;                 /* (the LM regression has one form: d(0)' b = 0 with weight_first too) */
@@ -481,7 +493,7 @@ int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, 
         memcpy(Fj, Cd + (size_t) j * bl, bl * sizeof(double)); memcpy(Fj + bl, Cd1 + (size_t) j * bl, bl * sizeof(double)); memcpy(Fj + 2 * bl, Cd2 + (size_t) j * bl, bl * sizeof(double));
     }
     int p; double *g, *Phi;
-    det_ortho_basis(D, 3 * k, F, &p, &g, &Phi);
+    det_ortho_basis(D, k, 3, F, &p, &g, &Phi);
     int N = 1 + nj + p, iz = 1 + nj, k3 = 3 * k;
 #define PD(a, l) Phi[(a) + (size_t) (l) * k3]
 #define P1(a, l) Phi[(k + (a)) + (size_t) (l) * k3]
@@ -536,6 +548,12 @@ int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, 
     free(Z); free(Cd); free(Cd1); free(Cd2); free(e1); free(e2); free(jl); free(vs); free(F); free(Phi); free(H0); free(Xi0); free(Bb); free(Ba); free(PP); free(Wm); free(Tm); free(TW);
     *a1norm = a1n; *out = P;
     return 0;
+}
+int det_prep_lm(const dfl_design *D, det_prep **out, double *a1norm, char *err, size_t errlen)
+{
+    dfl_design R; int own = det_resolved(D, &R), rc = det_prep_lm_(&R, out, a1norm, err, errlen);      /* (the limit is that of the span) */
+    if (own) dfl_design_free(&R);
+    return rc;
 }
 /* span_has_constant: whether the constant function lies in the span of the regressors of D (span_has_constant of
  * DFDet.jl).  Every design is piecewise polynomial, so the question is decided on values: the regressors at 2 (deg + 1)

@@ -403,3 +403,183 @@ void par_rmul(int m, int n, const double *M, const cdouble *x, cdouble *y)
     rmul_(m, n, M, (const double *) x, a, b);
     for (int i = 0; i < m; i++) y[i] = CPX(a[i], b[i]);
 }
+
+/* ---------------------------------------------------------------------------------------------------------------- */
+/* one argument, the sixteen nodes of a panel together (src/DFPar_nodes.jl of DFLimit.jl; the drivers in dfl_par_nodes.h): the turning
+ * side, whose panels in theta and on the ray differ from argument to argument, and the peak above the unit root, whose sub-panels do */
+static double BW16[BG];                              /* the barycentric weights of the nodes */
+void par_batch_bary(const double *w) { for (int g = 0; g < BG; g++) BW16[g] = w[g]; }
+#define CM(x, y, a, b, c, d) double x = (a) * (c) - (b) * (d), y = (a) * (d) + (b) * (c)
+/* P^{-1/2} (the principal root) into rr, ri and 1/P into xr, xi, from P = a + i b (xr, xi may be a, b) */
+BI void nroot(const double *a, const double *b, double *xr, double *xi, double *restrict rr, double *restrict ri)
+{
+    double m2[BW], m[BW], h[BW], x[BW], y[BW];
+    LANES m2[l] = 1 / (a[l] * a[l] + b[l] * b[l]);
+    sqrt16(m, m2);
+    LANES { x[l] = a[l] * m2[l]; y[l] = -b[l] * m2[l]; m2[l] = 0.5 * (m[l] + fabs(x[l])); }
+    sqrt16(h, m2);
+    LANES { double k = 0.5 * y[l] / h[l]; rr[l] = x[l] >= 0 ? h[l] : fabs(k); ri[l] = x[l] >= 0 ? k : y[l] < 0 ? -h[l] : h[l]; }
+    LANES { xr[l] = x[l]; xi[l] = y[l]; }
+}
+DFL_CLONES static void ninterp1(double *restrict b, const double *restrict s, int nc, double x)
+{
+    double w[BG], den = 0;
+    for (int h = 0; h < BG; h++) w[h] = BW16[h] / (x - X[h]);
+    for (int h = 0; h < BG; h++) den += w[h];
+    den = 1 / den;
+    for (int h = 0; h < BG; h++) w[h] *= den;
+    for (int m = 0; m < nc; m++) {
+        const double *c = s + (size_t) m * BG; double t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+        for (int h = 0; h < BG; h += 4) { t0 += w[h] * c[h]; t1 += w[h + 1] * c[h + 1]; t2 += w[h + 2] * c[h + 2]; t3 += w[h + 3] * c[h + 3]; }
+        b[(size_t) m * BG] = (t0 + t1) + (t2 + t3);
+    }
+}
+void par_ninterp(double *B, const double *S, int cols, int nc, par_nwork *W, const double *edges, int np)
+{
+    double zmax = edges[np];
+    for (int g = 0; g < BG; g++) {
+        double z = W->z[g];
+        if (!(z < zmax)) { for (int m = 0; m < nc; m++) B[g + (size_t) m * BG] = 0; B[g] = -1e4; B[g + 2 * BG] = 1; continue; }
+        int p = W->pan;
+        while (p < np && edges[p] <= z) p++;
+        while (p > 1 && edges[p - 1] > z) p--;
+        W->pan = p;
+        const double *s = S + (size_t) (p - 1) * BG * cols; double lo = edges[p - 1], hi = edges[p], x = (z - (lo + hi) / 2) / ((hi - lo) / 2);
+        int hit = -1; for (int h = 0; h < BG; h++) if (x == X[h]) hit = h;
+        if (hit >= 0) { for (int m = 0; m < nc; m++) B[g + (size_t) m * BG] = s[hit + (size_t) m * BG]; continue; }
+        ninterp1(B + g, s, nc, x);
+    }
+}
+DFL_CLONES void par_namp(par_nwork *W, const double *B, const double *f)
+{
+    double e[BW], s[BW], c[BW];
+    exp16(e, B); sincos16(s, c, B + BG, 1.0);
+    LANES { W->ar[l] = f[l] * e[l] * c[l]; W->ai[l] = f[l] * e[l] * s[l]; }
+}
+DFL_CLONES void par_ncore(par_nwork *W, const double *M, int r, int fx, double g02, int rev, int der)
+{
+    double *u = W->u, *a = W->a, *b = W->b, *da = W->da, *db = W->db, *vr = W->vr, *vi = W->vi, *h1 = W->h1, *h2 = W->h2, *h3 = W->h3, *h4 = W->h4, *lr = W->lr, *li = W->li;
+    const double *c = M + (size_t) (2 + 2 * r) * BG;
+    { double p[BW], q[BW], d[BW], e[BW];
+      LANES { p[l] = c[l]; q[l] = c[BG + l]; d[l] = 0; e[l] = 0; }
+      for (int m = r - 1; m >= 0; m--) {
+          c = M + (size_t) (2 + 2 * m) * BG;
+          if (der) LANES { d[l] = d[l] * u[l] + p[l]; e[l] = e[l] * u[l] + q[l]; }
+          LANES { p[l] = p[l] * u[l] + c[l]; q[l] = q[l] * u[l] + c[BG + l]; }
+      }
+      LANES { a[l] = p[l]; b[l] = q[l]; da[l] = d[l]; db[l] = e[l]; } }
+    nroot(a, b, a, b, vr, vi);                       /* (a, b: 1/P from here) */
+    double pr = W->pr, pj = W->pi;
+    for (int i = 0; i < BG; i++) {
+        int g = rev ? BG - 1 - i : i;
+        if (vr[g] * pr + vi[g] * pj < 0) { vr[g] = -vr[g]; vi[g] = -vi[g]; }
+        pr = vr[g]; pj = vi[g];
+    }
+    W->pr = pr; W->pi = pj;
+    if (der) LANES { CM(x, y, da[l], db[l], a[l], b[l]); da[l] = x; db[l] = y; lr[l] = -0.5 * x; li[l] = -0.5 * y; }      /* (P'/P) */
+    if (fx) {
+        c = M + (size_t) (2 + 4 * r) * BG;
+        LANES { h1[l] = c[l]; h2[l] = c[BG + l]; h3[l] = 0; h4[l] = 0; }
+        for (int m = r - 1; m >= 1; m--) {
+            c = M + (size_t) (2 + 2 * r + 2 * m) * BG;
+            if (der) LANES { h3[l] = h3[l] * u[l] + h1[l]; h4[l] = h4[l] * u[l] + h2[l]; }
+            LANES { h1[l] = h1[l] * u[l] + c[l]; h2[l] = h2[l] * u[l] + c[BG + l]; }
+        }
+        double xr[BW], xj[BW], e[BW], s[BW], cs[BW];
+        LANES { CM(x, y, h1[l], h2[l], a[l], b[l]); h1[l] = x; h2[l] = y; double f = g02 * u[l]; xr[l] = f * x; xj[l] = f * y; W->xi[l] = xj[l]; }
+        exp16(e, xr); sincos16(s, cs, xj, 1.0);      /* (clamped at e^700: 0 times infinity is not a number) */
+        LANES { CM(x, y, vr[l], vi[l], e[l] * cs[l], e[l] * s[l]); vr[l] = x; vi[l] = y; }
+        if (der) LANES {                             /* X' = g0^2 {(n + u n')/P - u n/P P'/P}, n/P in h1, h2 */
+            CM(x, y, u[l] * h3[l], u[l] * h4[l], a[l], b[l]); CM(p, q, u[l] * h1[l], u[l] * h2[l], da[l], db[l]);
+            lr[l] += g02 * (h1[l] + x - p); li[l] += g02 * (h2[l] + y - q);
+        }
+    }
+    LANES { CM(x, y, vr[l], vi[l], W->ar[l], W->ai[l]); vr[l] = x; vi[l] = y; }
+}
+void par_nfilon(par_nwork *W, const double *j)
+{
+    double kr[BH] = {0}, ki[BH] = {0};
+    for (int n = 0; n < BG; n += 2) {
+        double x = j[n], y = j[n + 1];
+        for (int g = 0; g < BH; g++) kr[g] += PR[n][g] * x;
+        for (int g = 0; g < BH; g++) ki[g] += PI[n + 1][g] * y;
+    }
+    for (int g = 0; g < BH; g++) { W->kr[BH + g] = W->kr[BH - 1 - g] = kr[g]; W->ki[BH + g] = ki[g]; W->ki[BH - 1 - g] = -ki[g]; }
+}
+DFL_CLONES cdouble par_nsum(const par_nwork *W, const double *f, int filon, int rev)
+{
+    double s[BW], c[BW], p[BW], q[BW], x = 0, y = 0, sk = rev ? -1.0 : 1.0;
+    sincos16(s, c, W->s, 1.0);
+    if (filon) LANES { CM(a, b, c[l], s[l], W->kr[l], sk * W->ki[l]); c[l] = a; s[l] = b; }
+    LANES { CM(a, b, c[l], s[l], W->vr[l], W->vi[l]); double w = WG[l] * f[l]; p[l] = w * a; q[l] = w * b; }
+    LANES x += p[l];
+    LANES y += q[l];
+    return CPX(x, y);
+}
+DFL_CLONES void par_nmap(par_nwork *W, int kind, double a, double om)
+{
+    double *z = W->z, *u = W->u, *d = W->d, *gw = W->gw, q[BW], rt[BW], a2 = a * a, io = 1 / (2 * om), f = (kind == 1 || kind == 2 ? -4 : 4) * om;
+    LANES { double v = f * (z[l] * z[l]) + a2; q[l] = v > 0 ? v : 0; }
+    sqrt16(rt, q);
+    if (kind == 0) LANES {
+        double z2 = z[l] * z[l], ir = 1 / rt[l], x = 2 * z2 / (a + rt[l]);
+        u[l] = x; gw[l] = (a + rt[l]) * ir; W->du[l] = -om * x * x * ir; W->dg[l] = -2 * a * om * z2 * ir * ir * ir;
+    } else if (kind == 1) LANES { u[l] = 2 * (z[l] * z[l]) / (a + rt[l]); gw[l] = (a + rt[l]) / rt[l]; }
+    else { double sd = kind == 2 ? -2 : 2; LANES { double z2 = z[l] * z[l], x = (a + rt[l]) * io; u[l] = x; gw[l] = 2 * z2 / (rt[l] * x); d[l] = sd * z2 / (a + rt[l]); } }
+}
+void par_nturnz(par_nwork *W, double zm, double md, double hh)
+{
+    double t[BW], s[BW], c[BW];
+    LANES t[l] = md + hh * X[l];
+    sincos16(s, c, t, 1.0);
+    LANES W->z[l] = zm * c[l];
+}
+void par_nturnu(par_nwork *W, double um, double us, double sd, double md, double hh, double *f)
+{
+    double t[BW], s[BW], c[BW];                      /* theta/2 = pi/4 +- delta/2 */
+    LANES t[l] = 0.25 * M_PI + 0.5 * sd * (md + hh * X[l]);
+    sincos16(s, c, t, 1.0);
+    LANES { W->u[l] = 2 * um * s[l] * s[l]; f[l] = c[l] / s[l]; W->d[l] = -us * c[l] * c[l]; }
+}
+DFL_CLONES void par_nray(par_nwork *W, const double *B, int r, int fx, double g02, double um)
+{
+    double *ds = W->gw, *a = W->a, *b = W->b, *da = W->da, *db = W->db, *h1 = W->h1, *h2 = W->h2, *ax = W->h4, *rx = W->lr, aw[BW], p2[BW], q2[BW], s1[BW], s2[BW];
+    const double *c = B + (size_t) (2 + 2 * r) * BG, *cr = c;
+    static const double one[BW] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    par_namp(W, B, one);
+    LANES { a[l] = c[l]; b[l] = c[BG + l]; da[l] = 0; db[l] = 0; }      /* P and P' at w = u_m - i s, s = i w */
+    for (int m = r - 1; m >= 0; m--) {
+        c = B + (size_t) (2 + 2 * m) * BG;
+        LANES {
+            CM(p, q, da[l], db[l], um, -ds[l]); da[l] = p + a[l]; db[l] = q + b[l];
+            CM(x, y, a[l], b[l], um, -ds[l]); a[l] = x + c[l]; b[l] = y + c[BG + l];
+        }
+    }
+    LANES aw[l] = cr[l] * cr[l] + cr[BG + l] * cr[BG + l];
+    for (int m = 0; m < r; m++) LANES aw[l] *= um * um + ds[l] * ds[l];
+    LANES { p2[l] = a[l] * a[l] + b[l] * b[l]; q2[l] = da[l] * da[l] + db[l] * db[l]; }
+    sqrt16(s1, p2); sqrt16(s2, aw);
+    LANES W->d[l] = s1[l] / (s2[l] > 1.0 ? s2[l] : 1.0);
+    sqrt16(s2, q2);
+    LANES { W->du[l] = s1[l] / (s2[l] > 1e-300 ? s2[l] : 1e-300); ax[l] = 0; rx[l] = 0; }
+    nroot(a, b, da, db, W->vr, W->vi);               /* (da, db: 1/P from here) */
+    if (fx) {
+        double e[BW], s[BW], cs[BW], xj[BW];
+        c = B + (size_t) (2 + 4 * r) * BG;
+        LANES { h1[l] = c[l]; h2[l] = c[BG + l]; }
+        for (int m = r - 1; m >= 1; m--) { c = B + (size_t) (2 + 2 * r + 2 * m) * BG; LANES { CM(p, q, h1[l], h2[l], um, -ds[l]); h1[l] = p + c[l]; h2[l] = q + c[BG + l]; } }
+        LANES { CM(p, q, h1[l], h2[l], da[l], db[l]); CM(x, y, g02 * p, g02 * q, um, -ds[l]); rx[l] = x; xj[l] = y; p2[l] = x * x + y * y; }
+        sqrt16(ax, p2); exp16(e, rx); sincos16(s, cs, xj, 1.0);
+        LANES { CM(p, q, W->vr[l], W->vi[l], e[l] * cs[l], e[l] * s[l]); h1[l] = p; h2[l] = q; }
+    }
+}
+void par_nrayval(par_nwork *W, double um, int fx)
+{
+    double rb[BW], pr = W->pr, pj = W->pi, *vr = W->vr, *vi = W->vi, *ds = W->gw; const double *x = fx ? W->h1 : vr, *y = fx ? W->h2 : vi;
+    for (int g = 0; g < BG; g++) { double f = vr[g] * pr + vi[g] * pj < 0 ? -1.0 : 1.0; rb[g] = f; pr = f * vr[g]; pj = f * vi[g]; }
+    W->pr = pr; W->pi = pj;
+    LANES {
+        CM(p, q, x[l] * rb[l], y[l] * rb[l], W->ar[l], W->ai[l]); double i2 = 1 / (um * um + ds[l] * ds[l]);
+        CM(s, t, p, q, um * i2, ds[l] * i2); vr[l] = s; vi[l] = t;
+    }
+}

@@ -102,8 +102,8 @@ With the shortcuts off, so that every value comes from the formula, the distribu
 Apple M4 on mains power, 31 December 2026); a single value from scratch 0.4 to 0.7 ms, and a further value of the same
 law about 7 microseconds, of which the C engine takes three. On the side on which the parabola turns back
 (c0 > 0 with x < 0, c0 < 0 with x > 0) the oscillating part of the tabulated function is separated by a ray from the
-turn of the parabola, and the first value takes 3 to 9 ms in the C engine on one thread (thirteen laws; about 115 ms
-with the smooth window of the first version). The last eight laws are kept, so that a loop of scalar calls
+turn of the parabola, and the first value takes 1.2 to 4 ms in the C engine on one thread (thirteen laws, 1 January
+2027; about 115 ms with the smooth window of the first version). The last eight laws are kept, so that a loop of scalar calls
 does not rebuild the table (`empty_caches()` frees them). The quantiles are found by a safeguarded Newton search from
 `x0 = -1.5` to `tol = 1e-11`.
 
@@ -398,7 +398,7 @@ array([0.11484596, 0.31005163])
 
 (The last digits can differ by rounding between machines and numbers of threads.)
 
-The engine uses all processors by default; `ltratio_threads(n)` changes that, and so does the environment variable
+The engine uses all processors by default (on Windows at most 64); `ltratio_threads(n)` changes that, and so does the environment variable
 `DFL_NTHREADS` (set before the first computation); `OMP_THREAD_LIMIT`, if set when the package is imported, caps the
 default. The engine releases the GIL while it computes; calls from several Python threads run one after another,
 each on all the worker threads.

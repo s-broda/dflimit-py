@@ -252,6 +252,7 @@ double dfl_tstar(int model, double c, bool stat);
 void dfl_tparts(int model, double c, int nt, const cdouble *t, bool stat, cdouble *P, cdouble *s1, cdouble *s2, cdouble *M0);
 
 /* ---- threads (dfl_threads.c) ---- */
+/* the number of threads, all processors unless dfl_set_nworkers or DFL_NTHREADS in the environment says otherwise; on Windows at most 64 */
 int dfl_nworkers(void);
 void dfl_set_nworkers(int n);
 void dfl_parlaws(int n, void (*body)(int j, void *ctx), void *ctx);  /* the same for a few large pieces: one at a time, and in the body dfl_nworkers() is 1 */
@@ -482,7 +483,8 @@ typedef struct {
 } dfl_design;
 void dfl_design_free(dfl_design *D);
 int dfl_design_copy(const dfl_design *D, dfl_design *out);
-/* trend(p): d = (1, r, ..., r^p); p = -1 no deterministic terms (case DK), 0 an intercept (DU), 1 a linear trend (DT) */
+/* trend(p): d = (1, r, ..., r^p); p = -1 no deterministic terms (case DK), 0 an intercept (DU), 1 a linear trend (DT).
+ * From p = 14 the powers do not resolve the span in double precision (a warning, dfl_det_warning): use dfl_design_ltrend */
 int dfl_design_trend(int p, dfl_design *D, char *err, size_t errlen);
 /* Perron's models with q breaks at the fractions lam (0 < lam_1 < ... < lam_q < 1): model 'A' (1, r, 1{r > lam_i}),
  * 'B' (1, r, (r - lam_i)+), 'C' (both for every break) */
@@ -665,8 +667,8 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     regimes, and otherwise taken from the old engines by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
  *     where the classical one refuses), with a warning that names the case and the check that failed; where the inversion
  *     on paths has no value either, NaN with a second warning.  With a fixed start the guard trips above the unit root with a
- *     large gamma0 (from 20 at c = 2 to 4, from 40 at c = 0.5), with c0 > 0 and an intercept or a trend from |c gamma0| of
- *     about 300, with no deterministic terms, c0 not zero and gamma0 from about 45, and in single cases with GLS detrending
+ *     large gamma0 (from 15 at c = 4, 20 at c = 3; with no deterministic terms from 20 at c = 2, 40 at c = 1 and 80 at c = 0.5),
+ *     with c0 > 0 and an intercept or a trend from |c gamma0| of about 300, with no deterministic terms, c0 not zero and gamma0 from about 45, and in single cases with GLS detrending
  *     or regimes.
  *   - GLS detrending with a fixed start and a trend function that does not vanish at the origin (the start is then in the
  *     denominator) takes |c gamma0| (int delta_0^2)^{1/2} up to 200, and up to 50 with c0 != 0, delta_0 the function of the

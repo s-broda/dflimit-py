@@ -51,6 +51,10 @@ int par_law_neng(const par_law *Q);
 void par_psid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
 /* (checks) the same at n arguments by the batches of sixteen (psivals); 1 where the law or the side has none */
 int par_psibatch(par_law *Q, int n, const double *L, int sg, cdouble *v, cdouble *d);
+/* (checks) par_psid by whole panels (split as there), the turning side and the peak above the unit root; 1 where the batches serve the side; and
+ * the break of the turning side by whole panels (by = 1) or node after node (by = 0) */
+int par_npsid(par_law *Q, double L, int sg, cdouble *v, cdouble *d);
+double par_break2(const par_law *Q, int sg, int by);
 /* (checks) the break L_b of the side sg's table (turnbreak; the table made if need be): INFINITY on the monotone side */
 double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
@@ -74,12 +78,13 @@ void par_test_unres(double unresmax);
  * finest octave (nh, gsub, gmax of the law) */
 void par_law_rules(const par_law *Q, int *nh, int *gsub, int *gmax);
 /* (checks; not thread-safe, call between evaluations and empty the caches after it) the parts of the fast route: the transforms
- * at the grid's nodes by merged blocks, the table's values sixteen at a time, the values from the finished table in one loop;
- * all by default (-1), 0 the engine as it was before December 2026 */
+ * at the grid's nodes by merged blocks, the table's values sixteen at a time, the values from the finished table in one loop, the
+ * turning side and the peak above the unit root a panel of sixteen nodes at a time; all by default (-1), 0 the engine as it was before December 2026 */
 #define PAR_FAST_BLOCKS 1
 #define PAR_FAST_BATCH 2
 #define PAR_FAST_VALUE 4
-#define PAR_FAST_ALL 7
+#define PAR_FAST_NODES 8
+#define PAR_FAST_ALL 15
 void par_fast_set(int parts);
 int par_fast_get(void);
 #define PAR_NTHR 16

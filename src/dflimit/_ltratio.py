@@ -140,8 +140,8 @@ coefficients stored at a node of its grid do not reproduce the transform there (
 the value is taken from the old engines by a fixed rule (the classical engine for a classical case, the general
 engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason. With a
 fixed start, and under regimes, no value is taken from the old engines: it is NaN, with the same warning. This happens
-above the unit root with a large ``g0`` (from 20 at ``c = 2`` to 4, from 40 at ``c = 0.5``), with ``c0 > 0`` and an
-intercept or a trend from \\|c g0\\| of about 300, with no deterministic terms, ``c0`` not zero and ``g0`` from about 45,
+above the unit root with a large ``g0`` (from 15 at ``c = 4``, 20 at ``c = 3``; with no deterministic
+terms from 20 at ``c = 2``, 40 at ``c = 1`` and 80 at ``c = 0.5``), with ``c0 > 0`` and an intercept or a trend from \\|c g0\\| of about 300, with no deterministic terms, ``c0`` not zero and ``g0`` from about 45,
 and in single cases with ``gls`` or ``vol``. With ``gls`` and trend functions that do not vanish at the origin a fixed
 start is taken up to \\|c g0\\| (int
 delta_0^2)^{1/2} = 200, 50 with ``c0 != 0`` (delta_0 the continuous function of their span that is one at the origin, 1

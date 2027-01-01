@@ -86,9 +86,9 @@ def test_same_bits_whatever_was_computed_before(name, workers):
 # c, c0, gamma0, a point that is refused, and the ends of a stretch of arguments that is not (the shortcuts' polynomials are
 # taken there)
 REFUSED = {
-    "level break": (perron("A", 0.5), 3.2861705049872398, 13.299029264599085, -29.609855579017719, -6.0, (5, 7)),
+    "level break": (perron("A", 0.5), 3.3, 4, 22, -6.0, (5, 7)),
     "intercept": (trend(0), 3.25, 11.92, 27.19, -6.0, (3, 5)),
-    "trend": (trend(1), 2.654, 14.62, -36.45, -6.0, (29, 31)),
+    "trend": (trend(1), 3, 2, 20, 9.0, (-4, -2)),
 }
 
 

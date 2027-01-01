@@ -35,7 +35,7 @@ ENGINE_C = ["dfl_special.c", "dfl_mgf.c", "dfl_single.c", "dfl_batch.c", "dfl_ge
             "dfl_par.c", "dfl_par_batch.c", "dfl_par_api.c", "dfl_par_short.c"]
 ENGINE_CXX = ["Faddeeva.cc", "faddeeva_shim.cpp"]
 ENGINE_H = ["dflimit.h", "dfl_lock.h", "dfl_vmath.h", "dfl_det_int.h", "dfl_kan_int.h", "dfl_kan_jet.h",
-            "dfl_kan_logcf.h", "dfl_det_tree.h", "dfl_par_int.h", "dfl_par_batch.h", "dfl_par_coefs.h",
+            "dfl_kan_logcf.h", "dfl_det_tree.h", "dfl_par_int.h", "dfl_par_batch.h", "dfl_par_nodes.h", "dfl_par_coefs.h",
             "Faddeeva.h"]
 MACROS = [("DFL_QUIET", None)]
 

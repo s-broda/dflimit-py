@@ -36,9 +36,10 @@ GENERAL="dfl_det_int.h dfl_det_api.c dfl_det_design.c dfl_det_inner.c dfl_det_la
 KAN="dfl_kan_int.h dfl_kan.c dfl_kan_jet.h dfl_kan_logcf.h dfl_det_kan.c"
 # the t-ratio's distribution by the formula along parabolas (dfl_par.c with the internal header dfl_par_int.h; dfl_par_api.c,
 # its user-level functions, the cache of laws and the calls for many laws; dfl_par_batch.c with its header dfl_par_batch.h,
-# the parabolic transform at sixteen arguments at a time; dfl_par_short.c with its fixed coefficients dfl_par_coefs.h, the
+# the parabolic transform at sixteen arguments at a time; dfl_par_nodes.h, its sums over sixteen nodes at a time where the
+# parabola turns and above the unit root; dfl_par_short.c with its fixed coefficients dfl_par_coefs.h, the
 # shortcuts)
-PAR="dfl_par_int.h dfl_par.c dfl_par_batch.h dfl_par_batch.c dfl_par_api.c dfl_par_short.c dfl_par_coefs.h"
+PAR="dfl_par_int.h dfl_par.c dfl_par_batch.h dfl_par_batch.c dfl_par_nodes.h dfl_par_api.c dfl_par_short.c dfl_par_coefs.h"
 FADDEEVA="Faddeeva.cc Faddeeva.h faddeeva_shim.cpp"
 
 mkdir -p "$PKG/csrc"
