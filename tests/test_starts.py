@@ -241,11 +241,10 @@ def test_refused(f, msg):
 
 
 def test_nan_with_a_warning_where_the_guard_trips():
-    # (a law of ref/start_ref.txt: no second method, so NaN and not a value of the engines of before)
-    r = next(r for r in LINES if r["tag"] in "Ff" and r["text"] is None and np.isnan(r["a"]).any())
+    # (regimes: no second method, so NaN and not a value of the engines of before)
     with pytest.warns(RuntimeWarning, match="NaN"):
-        got, _ = start_value(r, D, V)
-    assert np.isnan(got).any()
+        got = dist_cdf(trend(0), [-2, 1], -40, c0=-1, gamma0=1, gls=-7, vol=volpath([0.1], [3, 1]))
+    assert np.array_equal(np.isnan(got), [False, True])
 
 
 def test_defaults_are_those_of_before():

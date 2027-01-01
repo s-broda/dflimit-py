@@ -666,10 +666,12 @@ void dfl_det_empty_caches(void);      /* drop the cached prepared designs and ou
  *     per cent of the set-up of a law with a fixed start and nothing otherwise), the value is NaN with a fixed start or with
  *     regimes, and otherwise taken from the old engines by a fixed rule (the classical engine for a classical case, the general engine's inversion on paths otherwise or
  *     where the classical one refuses), with a warning that names the case and the check that failed; where the inversion
- *     on paths has no value either, NaN with a second warning.  With a fixed start the guard trips above the unit root with a
- *     large gamma0 (from 15 at c = 4, 20 at c = 3; with no deterministic terms from 20 at c = 2, 40 at c = 1 and 80 at c = 0.5),
- *     with c0 > 0 and an intercept or a trend from |c gamma0| of about 300, with no deterministic terms, c0 not zero and gamma0 from about 45, and in single cases with GLS detrending
- *     or regimes.
+ *     on paths has no value either, NaN with a second warning.  Above the unit root a fixed start has no value, whatever c0,
+ *     from a gamma0 on at which the integrals need exponentials beyond double precision (about 13 at c = 4, 15 at c = 3, 20 to 25
+ *     at c = 2.5, 24 at c = 2, later with more trend functions; the law is refused at once).  Otherwise the guard trips above the
+ *     unit root from gamma0 of about 60 to 100 on part or all of the line, and with c0 far above c in single laws from 13; at and
+ *     below it from |c gamma0| of about 800 (a trend: 1,500) or gamma0 of about 100, with no deterministic terms and c0 = c near
+ *     zero from gamma0 = 30; and in single laws with GLS detrending.
  *   - GLS detrending with a fixed start and a trend function that does not vanish at the origin (the start is then in the
  *     denominator) takes |c gamma0| (int delta_0^2)^{1/2} up to 200, and up to 50 with c0 != 0, delta_0 the function of the
  *     span that is one at the origin (1 with an intercept; with regimes the largest |c| and gamma0/omega_1); an error beyond.

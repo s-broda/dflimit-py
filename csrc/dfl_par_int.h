@@ -59,10 +59,12 @@ double par_break2(const par_law *Q, int sg, int by);
 double par_break(par_law *Q, int sg);
 void par_law_info(const par_law *Q, int *nz, int *r, double *lam, double *Rt, double *taum, int *ndirect);
 double par_unres(const par_law *Q, int sg);
+int par_leaves65(par_law *Q, int sg); /* (for the tests: fills the whole table of a side; its leaves of 65 points) */
 /* (checks) the guard's checks at the nodes with a fixed start (expchk): the largest error of the exponent from the stored
  * coefficients against the linear system's (Q.chk), and the largest log of the transform's modulus (Q.lphi, at least 0);
  * both 0 without a fixed start.  The guard trips above CHKMAX = 1e-9 and PHIMAX = 1e-8 (NaN trips it) */
 double par_chk(const par_law *Q);
+int par_nodesok(const par_law *Q);     /* (do the checks of the nodes hold?  If not, every value is refused at once) */
 double par_lphi(const par_law *Q);
 /* which of the guard's checks failed, in the words of its warning ("leaves its table unresolved", "does not reproduce the
  * fixed start's exponent at its nodes", "has a transform of modulus above one", joined by " and "; guardwhy) */

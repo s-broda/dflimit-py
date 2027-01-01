@@ -259,7 +259,7 @@ static cdouble nrayE(nwork *T, const par_law *Q, const ndata *D, const nside *S,
                 vo = t; so = s;
             }
         }
-        if (fx && rate * h > RAYVAR && isfinite(rate) && pm > 1e-17 * gmax && h > 1e-6 / lam) {      /* (the panel again, narrower) */
+        if (fx && rate * h > RAYVAR && isfinite(rate) && pm > dmax(1e-17 * gmax, RAYMIN) && h > 1e-6 / lam) {      /* (the panel again, narrower) */
             h = dmax(dmin(h / 2, 0.8 * RAYVAR / rate), h / 16); hmax = h; W->pr = pr; W->pi = pj; continue;
         }
         acc = cadd(acc, cscale(h / 2, pan)); gmax = dmax(gmax, pm);

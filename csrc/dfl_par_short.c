@@ -246,7 +246,7 @@ static void fv_body(int j, void *v)
 int par_values_short(par_law *Q, int kind, int n, const double *q, double *out, char *err, size_t errlen)
 {
     int which = kind == 2 ? 0 : 1, cnt[2 * FITMAX] = {0}, ks[2 * FITMAX], nk = 0, any = 0; char use[2 * FITMAX]; par_fit *A;
-    if (n < FITMIN || !(A = fit_get(Q, which))) return par_values(Q, kind, n, q, out, err, errlen);
+    if (n < FITMIN || !par_nodesok(Q) || !(A = fit_get(Q, which))) return par_values(Q, kind, n, q, out, err, errlen);
     for (int i = 0; i < n; i++) { int k = fitpanel(A, q[i]); if (k >= 0) cnt[k]++; }
     for (int k = 0; k < 2 * FITMAX; k++) if (cnt[k] >= FITMIN && A->st[k] == 0) ks[nk++] = k;
     if (nk > 0 && fitpanels(Q, A, which, nk, ks, err, errlen)) return 1;

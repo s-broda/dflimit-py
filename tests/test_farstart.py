@@ -61,7 +61,7 @@ def test_reference(key):
         assert abs(dist_pdf(D, y, float(c), **kw) / f - 1) < 1e-6
 
 
-@pytest.mark.parametrize("p,c,c0,g0,x", [(-1, 1, 0, 50, 26), (1, 3, 2, 20, 9)])
+@pytest.mark.parametrize("p,c,c0,g0,x", [(-1, 2.26, 2.26, 34.9, 26), (1, 3.9, 2, 25, 9)])
 def test_nan_with_a_warning(p, c, c0, g0, x):
     dflimit.empty_caches()
     for f in (dist_cdf, dist_pdf):
@@ -86,3 +86,35 @@ def test_no_longer_refused():
         warnings.simplefilter("error")
         v = dist_cdf(trend(-1), 26, 0.5, gamma0=40, shortcuts=False)
     assert abs(v - 0.43734164136) < 1e-10
+
+
+def _startgrid():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ref", "startgrid_ref.txt")) as fh:
+        return [line.split() for line in fh if not line.startswith("#")]
+
+
+@pytest.mark.parametrize("s", [s for s in _startgrid() if s[0] != "I"], ids=lambda s: " ".join(s[:7]))
+def test_above_the_unit_root(s):
+    """The values of DFLimit.jl (a line: tag, design, c, c0, gamma0, cbar, regimes, tolerance, n, n arguments and n values; I: c above
+    the limit of the public functions; R: refused at once)."""
+    c, c0, g0, cbar, reg, tol, n = map(float, s[2:9])
+    D = trend(int(s[1][1:])) if s[1][0] == "t" else perron(s[1][0], float(s[1][2:]))
+    kw = dict(c0=c0, gamma0=g0, gls=cbar or None, vol=volpath(0.35, [3, 1]) if reg else None, shortcuts=False)
+    c = [c, 2 * c] if reg else c
+    dflimit.empty_caches()
+    if s[0] == "R":
+        with pytest.warns(RuntimeWarning, match="range of double precision"):
+            assert np.all(np.isnan(dist_cdf(D, [-1, 0, 2], c, **kw)))
+        return
+    v = np.array(s[9:], float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.max(np.abs(dist_cdf(D, v[:int(n)], c, **kw) - v[int(n):])) < tol
+        if s[0] == "M":
+            F = dist_cdf(D, np.linspace(-8, 8, 161), c, **kw)
+            assert np.max(np.maximum.accumulate(F) - F) < 1e-9
+
+
+def test_number_of_lines():
+    t = [s[0] for s in _startgrid()]
+    assert len(t) >= 24 and t.count("R") >= 4

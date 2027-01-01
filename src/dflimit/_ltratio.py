@@ -139,10 +139,12 @@ the formula leaves its table unresolved, or where with a fixed start the
 coefficients stored at a node of its grid do not reproduce the transform there (a check made when the law is set up),
 the value is taken from the old engines by a fixed rule (the classical engine for a classical case, the general
 engine's inversion on paths otherwise), with a ``RuntimeWarning`` that names the case and the reason. With a
-fixed start, and under regimes, no value is taken from the old engines: it is NaN, with the same warning. This happens
-above the unit root with a large ``g0`` (from 15 at ``c = 4``, 20 at ``c = 3``; with no deterministic
-terms from 20 at ``c = 2``, 40 at ``c = 1`` and 80 at ``c = 0.5``), with ``c0 > 0`` and an intercept or a trend from \\|c g0\\| of about 300, with no deterministic terms, ``c0`` not zero and ``g0`` from about 45,
-and in single cases with ``gls`` or ``vol``. With ``gls`` and trend functions that do not vanish at the origin a fixed
+fixed start, and under regimes, no value is taken from the old engines: it is NaN, with the same warning. Above the unit
+root this happens from a ``g0`` on at which the integrals need exponentials beyond double precision, whatever ``c0``
+(about 13 at ``c = 4``, 15 at ``c = 3``, 20 to 25 at ``c = 2.5``, 24 at ``c = 2``, later with more trend functions),
+otherwise from ``g0`` of about 60 to 100 on part or all of the line, and with ``c0`` far above ``c`` in single laws from
+13; at and below it from \\|c g0\\| of about 800 (a trend: 1,500) or ``g0`` of about 100, with no deterministic terms and
+``c0 = c`` near zero from ``g0 = 30``; and in single laws with GLS detrending (``gls``). With ``gls`` and trend functions that do not vanish at the origin a fixed
 start is taken up to \\|c g0\\| (int
 delta_0^2)^{1/2} = 200, 50 with ``c0 != 0`` (delta_0 the continuous function of their span that is one at the origin, 1
 with an intercept), a ``ValueError`` beyond.

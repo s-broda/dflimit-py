@@ -125,8 +125,10 @@ below still apply; a normal component (`rho != 1`) is computed by the same formu
 `verified=True`, `rho = -1`, or c outside the formula's range. `verified=True` adds a second evaluation by the previous checked engines; where the two differ by more
 than 1e-9 it warns and returns NaN; it is an error where those engines refuse the case. And where the guard of a law trips (with a fixed start, the exponent of the transform not reproduced at a node of its grid; or its table not resolved), the
 value is taken from those engines with a warning that names the case; with a fixed start or under regimes it is NaN
-instead, with the same warning (above the unit root with gamma0 from about 20, and for some laws with c0 not zero and
-gamma0 from about 45 or |c gamma0| from about 300). With a fixed start under regimes `verified=True` is an error. Above c = 12 the six functions stop with an
+instead, with the same warning (above the unit root from gamma0 = 13 at c = 4, 15 at c = 3 and 24 at c = 2 on, later with more trend functions,
+and from gamma0 of about 60 to 100 at smaller c, with c0 far above c in single laws from 13; at and below it
+from |c gamma0| of about 800 or gamma0 of about 100, with no deterministic terms and c0 = c near zero from
+gamma0 = 30). With a fixed start under regimes `verified=True` is an error. Above c = 12 the six functions stop with an
 error: the transform is not resolved in double precision there. With a fixed start (`g0`, `gamma0` not zero) they stop above c = 4: beyond, the tables of some designs fail. The previous functions remain, unexported, as `dflimit._ltratio._ltratio_cdf_old`,
 `_ltratio_pdf_old`, `_ltratio_icdf_old` and `dflimit._general._dist_cdf_old`, `_dist_pdf_old`, `_dist_quantile_old`.
 
