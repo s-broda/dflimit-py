@@ -143,7 +143,7 @@ fixed start, and under regimes, no value is taken from the old engines: it is Na
 root this happens from a ``g0`` on at which the integrals need exponentials beyond double precision, whatever ``c0``
 (about 13 at ``c = 4``, 15 at ``c = 3``, 20 to 25 at ``c = 2.5``, 24 at ``c = 2``, later with more trend functions),
 otherwise from ``g0`` of about 60 to 100 on part or all of the line, and with ``c0`` far above ``c`` in single laws from
-13; at and below it from \\|c g0\\| of about 800 (a trend: 1,500) or ``g0`` of about 100, with no deterministic terms and
+9; at and below it from \\|c g0\\| of about 800 (a trend: 1,500) or ``g0`` of about 100, with no deterministic terms and
 ``c0 = c`` near zero from ``g0 = 30``; and in single laws with GLS detrending (``gls``). With ``gls`` and trend functions that do not vanish at the origin a fixed
 start is taken up to \\|c g0\\| (int
 delta_0^2)^{1/2} = 200, 50 with ``c0 != 0`` (delta_0 the continuous function of their span that is one at the origin, 1

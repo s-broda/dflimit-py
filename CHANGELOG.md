@@ -35,7 +35,7 @@ polynomial trends of order eight or more and a fixed start far from zero (below)
   for a trend with a break; at c = 3 from about 15 to 17 for no terms and an intercept; at c = 2.5 from about 20 for
   no terms and 25 for an intercept, at c = 2 from 24 for no terms. Also above the unit root, by the older check, on
   part or all of the line, from gamma0 of about 80 on (no terms, c0 = 5, c = 0.25: 60), and for x below zero with c0
-  far above c in single laws from 13 (an intercept, c = 1.6, c0 = 10.56; 16 of 3,000 random laws with c from -3 to
+  far above c in single laws from 9 (a trend, c = 1.6, c0 = 10.56; an intercept from 12; 16 of 3,000 random laws with c from -3 to
   2.4, c0 from -9 to 13 and gamma0 from 3 to 40). At and below it: with no terms from |c gamma0| of about 800, and for
   c above -5 from gamma0 of about 100, with c0 = c close to the unit root from 30; with an intercept from |c gamma0|
   of about 800, for c0 = c at c = -3 from gamma0 = 150; with a trend from |c gamma0| of about 1,500. Under regimes
